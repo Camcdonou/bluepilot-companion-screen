@@ -24,6 +24,25 @@ A-ICBM's speed, AUTO and pause, and the menu changes the comma's own settings.
 
 Who may log in over SSH, the Wi-Fi and the PIN are only ever in `data`: every card gets the same system.
 
+## Quick start (flashing a release)
+
+To try Tiny Tina on a Raspberry Pi 4 and Waveshare 11.9" touch strip without building from source:
+
+- [ ] **1. Download `new-card.img.gz`** from [GitHub Releases](https://github.com/Camcdonou/bluepilot-companion-screen/releases).
+- [ ] **2. Flash it to a microSD card** using Raspberry Pi Imager (*Use custom*) or Balena Etcher (no need to unzip first).
+- [ ] **3. Set up Wi-Fi and SSH on the `TINA` boot partition** (re-insert the card so it mounts on your computer):
+  - Open `wifi.txt` and enter your home Wi-Fi after `name=` and `password=`.
+  - Copy your SSH public key (e.g. `~/.ssh/id_ed25519.pub`) onto `TINA` as `ssh.pub` *(optional, needed for SSH)*.
+  - Eject the card safely.
+- [ ] **4. Boot and test**: put the card in the Pi 4 and power it on (~10 s to picture). With no hotspot saved yet, it automatically joins your home Wi-Fi from `wifi.txt`.
+  - Go to **Settings → Setup → Demo drive → On** to try every screen without a comma.
+  - Go to **Settings → Setup → Updates** to switch between **Stable** and **Dev** and test OTA updates.
+- [ ] **5. Optional setup over SSH** (`ssh root@tiny-tina.local`):
+  - **Hotspot**: create `/data/wifi/hotspot` with `name=` and `password=` (see [Wi-Fi](#wi-fi)).
+  - **Backlight dimmer**: calibrate GPIO18 with `tina-lamp try 40` and `tina-lamp keep <dimmest> <brightest>`.
+  - **Offline map**: pack a state extract with `map/pack.cpp` and copy it to `/data/tina/map`.
+  - **Pi EEPROM**: hide boot text and save ~1 s (see [The Pi's startup chip](#the-pis-startup-chip)).
+
 ## The app
 
 It is in `app/`, in C++, and draws every picture itself, about 58 a second. The
@@ -128,12 +147,51 @@ truck: `LIVE=1 COMMA=127.0.0.1 shot <folder> 10 10 10` draws pictures of it. `--
 
 ## Building
 
-Needs [Lima](https://lima-vm.io) on the Mac, with a Linux named `tina-builder`
-that has Buildroot in its home folder.
+Buildroot itself and build outputs (`out/`, `app/assets.bin`) are intentionally gitignored. Building from source produces `out/tiny-tina.img` (full SD card image) and `out/tiny-tina-update.tar` (OTA bundle).
 
-1. `./build.sh` puts the card image and the update in `out/`. `VERSION` says which version it is.
-2. `./test.sh`, inside the Linux, tries the update and Wi-Fi scripts on pretend
-   cards, and the Update button on a pretend GitHub (`test_github.py`).
+### Option A: macOS (using Lima)
+
+- [ ] **1. Install host tools**
+  ```bash
+  brew install lima openssl gh
+  python3 -m pip install pillow
+  ```
+- [ ] **2. Create the `tina-builder` Linux VM**
+  ```bash
+  limactl start --name=tina-builder --cpus=8 --memory=8 --disk=40 template://ubuntu
+  ```
+- [ ] **3. Install Buildroot prerequisites and Buildroot 2026.11 inside `tina-builder`**
+  ```bash
+  limactl shell tina-builder sh -c '
+    sudo apt-get update && sudo apt-get install -y \
+      sed make binutils build-essential diffutils gcc g++ bash patch gzip bzip2 \
+      perl tar cpio unzip rsync file bc findutils git wget curl openssl libssl-dev \
+      python3 busybox
+    cd "$HOME"
+    wget https://buildroot.org/downloads/buildroot-2026.11.tar.xz
+    tar xf buildroot-2026.11.tar.xz
+  '
+  ```
+- [ ] **4. Bake assets, build, and test**
+  ```bash
+  python3 app/bake.py     # builds app/assets.bin (also run automatically by build.sh)
+  ./build.sh              # puts tiny-tina.img and tiny-tina-update.tar in out/ (first build takes ~20–40 min)
+  limactl shell --workdir=/ tina-builder sh -c '$HOME/tina-pi/test.sh'
+  ```
+
+### Option B: Native Linux
+
+- [ ] **1. Install the same `apt-get` packages above** (plus `python3-pil`) and extract `buildroot-2026.11.tar.xz` into `~/buildroot-2026.11`.
+- [ ] **2. Bake assets, build, and test**
+  ```bash
+  python3 app/bake.py
+  make -C ~/buildroot-2026.11 BR2_EXTERNAL="$PWD" O=~/out tina_pi4_defconfig
+  make -C ~/out -j"$(nproc)"
+  ./test.sh
+  ```
+  Outputs land in `~/out/images/tiny-tina.img` and `~/out/images/tiny-tina-update.tar`.
+
+`VERSION` sets the version baked into the build. `./test.sh` tests the update and Wi-Fi scripts on pretend cards and exercises the Update flow against a pretend GitHub (`test_github.py`).
 
 ## Wi-Fi
 
@@ -189,14 +247,27 @@ key there, and its own address in `tina-update`.
 
 ### Putting a version out
 
-`main` holds the latest Stable version, and new work goes on `dev`. Raise `VERSION`, commit, push, and then:
+`main` holds the latest Stable version, and new work goes on `dev`.
 
-    ./release.sh dev "What's new, in a few words"
-    ./release.sh stable 0.2.0
-
-The first builds it, tests it, signs it and puts it on GitHub for screens set to Dev. The second, after some drives,
-gives the very same file to everyone and moves `main` up to that version. The signing key is only on the Mac, in
-`~/.config/bluepilot-companion-screen`: keep a copy somewhere safe, because without it no screen takes another update.
+- [ ] **1. One-time signing key setup** *(already done for this repo; required if you fork)*
+  ```bash
+  mkdir -p ~/.config/bluepilot-companion-screen
+  openssl genpkey -algorithm ed25519 -out ~/.config/bluepilot-companion-screen/signing.key
+  chmod 600 ~/.config/bluepilot-companion-screen/signing.key
+  openssl pkey -in ~/.config/bluepilot-companion-screen/signing.key -pubout -out board/update.pub
+  ```
+  Keep an offline backup of `signing.key` (never commit it) — without it no screen takes another update. If you fork, also update `repo=` in `board/overlay/usr/sbin/tina-update`.
+- [ ] **2. Authenticate GitHub CLI**: `gh auth login`
+- [ ] **3. Cut a Dev release**: raise `VERSION` on `dev`, commit, `git push origin dev`, then run:
+  ```bash
+  ./release.sh dev "What's new, in a few words"
+  ```
+  This builds, tests, signs `update.signed` (`channel=dev`), uploads Buildroot `legal-info` open-source tarballs when dependencies change, creates prerelease `v<version>` with `update.tar` and `new-card.img.gz`, and updates `dev-latest`.
+- [ ] **4. Promote to Stable** (after testing on drives):
+  ```bash
+  ./release.sh stable 0.2.0
+  ```
+  This re-signs the exact Dev `update.tar` for `channel=stable`, marks `v0.2.0` as the latest GitHub Release, and fast-forwards `main` to `v0.2.0`.
 
 ### Straight from the Mac
 
