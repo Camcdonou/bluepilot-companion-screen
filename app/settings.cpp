@@ -402,7 +402,7 @@ void Settings::ask(Canvas& c) const {
   const struct { const char *title, *one, *two, *yes; Rgb colour; } say[4] = {
       {}, {"Switch to Hotspot?", "The comma can join this hotspot for a drive.", "Leaves your home Wi-Fi, so updates have to wait.", "Hotspot", TEAL},
       {"Switch to Home?", "Joins your home Wi-Fi, for updates.", "The comma can't join until you switch back.", "Home", TEAL},
-      {restartTitle.c_str(), "It's back in about 11 seconds,", "and starts in Hotspot mode.", "Restart", AMBER}};
+      {restartTitle.c_str(), "It's back in about 11 seconds,", "and reconnects automatically.", "Restart", AMBER}};
   const auto& s = say[question];
   for (int x = 454; x < c.w; x++) { uint32_t* p = c.column(x); for (int y = 0; y < c.h; y++) p[y] = over(p[y], 0, 178); }
   c.box(ASK_X, ASK_Y, ASK_W, ASK_H, 18, {24, 30, 38}, 1, 2, {92, 106, 124});
