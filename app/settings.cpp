@@ -300,8 +300,7 @@ void Settings::drawTabs(Canvas& c, float lit, float page) {
 void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const Health& hp) {
   c.fill(454, c.w, PAPER);
   where = d.mode == Drive::DEMO ? DEMO : where == DEMO ? AWAY : where;
-  if (hp.updateNews != updateNews) { updateNews = hp.updateNews; update.read(hp.update); }
-  version = hp.version; atHome = hp.wifi == "home"; homeThere = atHome && hp.wifiSays == "Connected"; rolling = d.mode == Drive::LIVE && d.mph > 0.5f;
+  syncUpdate(hp, d);
   numbersColumn(c, d);
   drawTabs(c, (float)TAB_OF[page], (float)page);
   if (page <= 2) {
@@ -368,7 +367,8 @@ void Settings::pad(Canvas& c) const {
 void Settings::ask(Canvas& c) const {
   if (typing()) { pad(c); return; }
   if (question == PICK) { drawPick(c); return; }
-  if (updating()) { drawUpdates(c); return; }
+  if (question == UPDATES) { drawUpdates(c); return; }
+  if (question == CONFIRM_UPDATE) { drawUpdateConfirm(c); return; }
   static const struct { const char *title, *one, *two, *yes; Rgb colour; } say[4] = {
       {}, {"Switch to Hotspot?", "The comma can join Tina for a drive.", "Tina leaves your home Wi-Fi, so updates have to wait.", "Hotspot", TEAL},
       {"Switch to Home?", "Tina joins your home Wi-Fi, for updates.", "The comma can't join Tina until you switch back.", "Home", TEAL},
@@ -387,7 +387,8 @@ void Settings::ask(Canvas& c) const {
 bool Settings::buttonAt(int page, float x, float y, Box& b) const {
   if (typing()) { const int k = padAt(x, y); if (k >= 0) b = padKey(k); return k >= 0 && (k != 11 || typed.size() >= 4); }
   if (question == PICK) return pickAt(x, y, b) != -2;
-  if (updating()) return updateButton(x, y, b);
+  if (question == UPDATES) return updateButton(x, y, b);
+  if (question == CONFIRM_UPDATE) return updateConfirmButton(x, y, b);
   if (asking()) {
     if (y < YES_Y || y > YES_Y + 86) return false;
     const float no = ASK_X + 16, yes = ASK_X + ASK_W - 16 - YES_W;
@@ -426,7 +427,8 @@ bool Settings::tap(int page, float x, float y, int& go) {
     return true;
   }
   if (question == PICK) { tapPick(x, y); return true; }
-  if (updating()) { tapUpdates(x, y); return true; }
+  if (question == UPDATES) { tapUpdates(x, y); return true; }
+  if (question == CONFIRM_UPDATE) { tapUpdateConfirm(x, y); return true; }
   if (asking()) {
     const Question q = question;
     const bool yes = y >= YES_Y - 4 && y <= YES_Y + 90 && x >= ASK_X + ASK_W - 20 - YES_W && x <= ASK_X + ASK_W;

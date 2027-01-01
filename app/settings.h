@@ -18,7 +18,9 @@ struct Setting {  // one of Tina's own; the comma's are in Menu
 
 struct Update {  // what tina-update says it is doing, see its /run/update
   enum State { UNKNOWN, CHECKING, NOTHING, NONE, READY, GETTING, INSTALLING, RESTARTING, TRYING, DONE, FAILED } state = UNKNOWN;
-  std::string version, more;
+  std::string version, more, releaseNote;
+  int sizeMb = 0, percent = 0;
+  long long doneBytes = 0, totalBytes = 0, speedBps = 0;
   void read(const std::string& line);
   bool busy() const { return state >= GETTING && state <= TRYING; }  // with one that can't be stopped
   bool older(const std::string& than) const;
@@ -80,14 +82,19 @@ class Settings {
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
   int wifiAsked = -1;                  // said yes to: 0 hotspot, 1 home
   bool asking() const { return question != NOTHING; }  // "are you sure" is up, and takes every tap
-  void forget() { question = NOTHING; typed.clear(); }
+  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; }
   Menu menu;                           // the comma's own settings
   enum Where { AWAY, DEMO, ASKING, NO_MENU, THERE } where = AWAY;  // is the comma there with them
   Link::Pin pinIs = Link::NO_PIN;
   bool listing(int page) const { return where == THERE && page <= 2 && (inside(page) || sheets(page) > 1); }  // then a swipe turns its sheets
   void turn(int page, int by);         // to the next sheet, or the one before
   void closeList() { for (Place& p : places) p = Place(); }
-  bool updating() const { return question == UPDATES; }
+  bool updating() const { return question == UPDATES || question == CONFIRM_UPDATE; }
+  bool autoUpdateOpen() const { return question == CONFIRM_UPDATE && updateAutoOpened; }
+  void syncUpdate(const Health& hp, const Drive& d);
+  bool shouldPromptUpdate() const;
+  void openUpdateConfirm(bool autoOpened);
+  bool closeAfterUpdate = false;       // close settings after dismissing an auto-opened update prompt
   bool typing() const { return question == PIN; }  // keep where the fingers go to ourselves
   std::string pin;                     // the comma's, as typed here; kept beside the settings
   bool pinTyped = false;               // there is a new one to try
@@ -106,6 +113,9 @@ class Settings {
   void drawUpdates(Canvas& c) const;
   bool updateButton(float x, float y, Box& b) const;
   void tapUpdates(float x, float y);
+  void drawUpdateConfirm(Canvas& c) const;
+  bool updateConfirmButton(float x, float y, Box& b) const;
+  void tapUpdateConfirm(float x, float y);
   void drawPi(Canvas& c, const Health& hp) const;
   void debug(Canvas& c, const Drive& d, const History& h, const Health& health) const;
   // comma.cpp, for pages 0 to 2:
@@ -135,13 +145,14 @@ class Settings {
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
   int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES } question = NOTHING;
+  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE } question = NOTHING;
   const char* truck = "";   // what a tap on the truck link says
   Update update;
-  std::string version;
+  std::string version, promptedVersion;
   long long updateNews = -1;
   bool homeThere = false, rolling = false;  // the home Wi-Fi works; the truck is moving
   bool atHome = false;      // the Wi-Fi mode when the page was last drawn
+  bool updateAutoOpened = false;
 };
 
 void star(Canvas& c, float x, float y, float size, bool full, Rgb under);

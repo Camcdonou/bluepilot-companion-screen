@@ -208,6 +208,7 @@ void Panel::up() {
     blendPage = page; blend = 0; glide = 0;
     for (Page& p : settingPages) p.age = 1e9f;
   }
+  if (settings.closeAfterUpdate) { settings.closeAfterUpdate = false; open = false; }
   if (go >= 0) { if (abs(go - page) == 1) s.goal = go; else openPage(go); }
   if (settings.note) { told(settings.note, 3); settings.note = nullptr; }
 }
@@ -674,6 +675,18 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   for (Page& p : viewPages) p.age += dt;
   for (Page& p : settingPages) p.age += dt;
   if (open && !finger && drive.mph > 3 && clock - touched > CLOSES) open = false;
+  settings.syncUpdate(health, drive);
+  if (settings.autoUpdateOpen() && drive.mode == Drive::LIVE && drive.mph > 0.5f) open = false;
+  if (settings.shouldPromptUpdate() && waking >= WAKE_LASTS && !inReverse && !dragging && !finger && (!open || !settings.asking())) {
+    if (!open) {
+      open = true; sets.at = (float)(sets.goal = 4); sets.speed = 0;
+      settings.openUpdateConfirm(true);
+    } else {
+      openPage(4);
+      settings.openUpdateConfirm(false);
+    }
+    settingPages[4].age = 1e9f;
+  }
   views.step(dt, dragging && !open && way == SIDEWAYS); rows.step(dt, dragging && !open && way == UPDOWN); sets.step(dt, dragging && open);
   settle(); scrollBy(dt);
   map.step(drive, dt);

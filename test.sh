@@ -136,7 +136,11 @@ ok "tells when the old one is back" 'get after && says | grep -q "^failed 0.2.0 
 get look dev; touch "$web/drops"; : > "$web/asked"
 ok "goes on after being cut off" 'get get dev && [ "$(says)" = "restarting 0.2.0" ] && [ "$(grep -c "bytes=" "$web/asked")" -ge 2 ]'
 fresh; cp "$t/u.tar" "$tar"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev
-head -c 900000 "$t/u.tar" > "$web/short"; mv "$web/short" "$tar"; rm "$web/drops"
+rm -f "$web/drops"; touch "$web/slow"
+ok "reports size and download speed" 'PACE=0.1 get get dev & p=$!; seen=""; i=0; while kill -0 $p 2>/dev/null && [ $i -lt 50 ]; do s=$(says 2>/dev/null || true); case "$s" in getting\ 0.2.0\ *) seen="$s" ;; esac; sleep 0.05; i=$((i + 1)); done; wait $p && echo "$seen" | grep -qE "^getting 0\.2\.0 [0-9]+ [0-9]+ [1-9][0-9]* [1-9][0-9]*$"'
+rm -f "$web/slow"
+fresh; cp "$t/u.tar" "$tar"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev
+head -c 900000 "$t/u.tar" > "$web/short"; mv "$web/short" "$tar"; rm -f "$web/drops"
 ok "a file that is too short" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download was damaged" ] && [ ! -e "$t/boot/tryboot.txt" ]'
 head -c "$(wc -c < "$t/u.tar")" /dev/urandom > "$tar"
 ok "another file of the same size" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download was damaged" ] && [ ! -e "$t/boot/tryboot.txt" ] && cmp -s -n 3000000 "$t/part3" /dev/zero'

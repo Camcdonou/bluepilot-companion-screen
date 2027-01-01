@@ -143,7 +143,7 @@ int main() {
   Watcher watcher;
   Link link;
   Json heard;
-  bool demo = false, looked = false;
+  bool demo = false, wasHome = false;
   Health health;
   char here[64] = "";
   health.version = "being tried";
@@ -175,10 +175,12 @@ int main() {
       health.pin = is;
       if (is == Link::WRONG) { settings.pin.clear(); settings.keepPin(false); }  // not again at every start: the comma locks after a few
     }
-    if (!looked && remembers && health.wifi == "home" && health.wifiSays == "Connected") {  // once after every start, without being asked
-      looked = true;
-      if (health.update.empty()) settings.updateAsked = "look";
+    const bool homeNow = remembers && health.wifi == "home" && health.wifiSays == "Connected";
+    if (homeNow && !wasHome) {  // check whenever Tina joins home Wi-Fi, unless an update is already running
+      Update u; u.read(health.update);
+      if (!u.busy() && u.state != Update::CHECKING && u.state != Update::DONE) settings.updateAsked = "look";
     }
+    wasHome = homeNow;
     if (settings.updateAsked) { run("tina-update", settings.updateAsked, settings.get("updates") ? "dev" : "stable"); settings.updateAsked = nullptr; }
     if (settings.restartAsked) { settings.restartAsked = false; run("reboot", nullptr); }
 

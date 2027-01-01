@@ -28,6 +28,7 @@ say() { echo "$*" > "$run/update.new"; mv "$run/update.new" "$run/update"; }
 fail() { say "failed $*"; echo "$*" >&2; exit 1; }
 web() { curl -sSL --proto "$only" --proto-redir "$only" --connect-timeout 15 "$@"; }
 size() { if [ -e "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+now_ms() { read -r u _ < /proc/uptime; s=${u%.*}; f=${u#*.}; f=${f#0}; echo "$((s * 1000 + ${f:-0} * 10))"; }
 field() { sed -n "s/^$1=//p" "$dir/notes" | head -n 1; }
 
 # Takes "signed" apart: its first line is the signature of all the others.
@@ -78,14 +79,30 @@ get)
 	part=$dir/$sum.part
 	for f in "$dir"/*.part; do [ "$f" = "$part" ] || rm -f "$f"; done
 	[ "$(size "$part")" -le "$bytes" ] || rm -f "$part"
-	say "getting $version $(($(size "$part") * 100 / bytes))"
+	got=$(size "$part")
+	was=$got; was_t=$(now_ms); bps=0
+	say "getting $version $((got * 100 / bytes)) $got $bytes 0"
 	tries=0
 	while [ "$(size "$part")" -lt "$bytes" ]; do  # goes on where it was, also after a restart
 		web -f -C - --speed-limit 2000 --speed-time 30 --max-filesize "$bytes" -o "$part" "$repo/releases/download/v$version/update.tar" 2>/dev/null 9>&- &
-		while kill -0 $! 2>/dev/null; do say "getting $version $(($(size "$part") * 100 / bytes))"; sleep "${PACE:-1}"; done
-		if wait $!; then break; fi
+		pid=$!
+		while kill -0 "$pid" 2>/dev/null; do
+			sleep "${PACE:-1}"
+			got=$(size "$part"); t=$(now_ms); dt=$((t - was_t))
+			if [ "$dt" -ge 200 ]; then
+				if [ "$got" -ge "$was" ]; then
+					rate=$(( (got - was) * 1000 / dt ))
+					if [ "$bps" -gt 0 ]; then bps=$(( (bps * 2 + rate) / 3 )); else bps=$rate; fi
+				fi
+				was=$got; was_t=$t
+			fi
+			say "getting $version $((got * 100 / bytes)) $got $bytes $bps"
+		done
+		if wait "$pid"; then break; fi
 		tries=$((tries + 1)); [ $tries -lt 5 ] || fail "The download stopped"
+		bps=0
 		sleep "${PACE:-3}"
+		was=$(size "$part"); was_t=$(now_ms)
 	done
 	[ "$(sha256sum < "$part" | cut -c 1-64)" = "$sum" ] || { rm -f "$part"; fail "The download was damaged"; }
 	say "installing $version"
