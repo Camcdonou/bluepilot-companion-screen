@@ -17,10 +17,14 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import math
 import os
+import re
 import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -28,11 +32,15 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-BRIDGE_VERSION = "0.4.0"
+BRIDGE_VERSION = "0.4.2"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_CHANNEL = 22
 DEFAULT_UPSTREAM = "http://127.0.0.1:8099"
+SOL_BLUETOOTH = 274
+BT_SECURITY = 4
+BT_SECURITY_LOW = 1
+BPRF_ADV_INSTANCE = 2
 
 
 class UpstreamHttp:
@@ -297,14 +305,73 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
         print(f"[bp-rfcomm] client disconnected: {peer}", flush=True)
 
 
+def read_hci_mac(hci: str = "hci0") -> str:
+    try:
+        mac = open(f"/sys/class/bluetooth/{hci}/address").read().strip().upper()
+        if re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", mac):
+            return mac
+    except OSError:
+        pass
+    return ""
+
+
+def build_bprf_adv_hex(mac: str) -> str:
+    """Build 14-byte BLE Manufacturer Specific Data AD element carrying 'BPRF' + 6-byte BR/EDR MAC."""
+    raw = mac.replace(":", "").lower()
+    if not re.match(r"^[0-9a-f]{12}$", raw):
+        return ""
+    # 0x0d (len 13) | 0xff (Manufacturer Data) | 0xffff (Company ID) | "BPRF" (42505246) | 6-byte MAC
+    return "0dffffff42505246" + raw
+
+
+def ensure_bt_connectable_and_beacon() -> str:
+    """Enable BR/EDR Page Scan (pscan) and publish the silent BPRF BLE beacon with our real BR/EDR MAC."""
+    mac = read_hci_mac("hci0")
+    if not mac:
+        return ""
+    # Allow incoming Classic RFCOMM connections (connectable, NOT discoverable)
+    subprocess.run(["btmgmt", "--index", "0", "connectable", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run(["hciconfig", "hci0", "pscan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    # Register silent LE broadcast instance 2 (-g general-discoverable, non-connectable, no LocalName)
+    # carrying our static BR/EDR MAC (17 bytes total <= 31-byte limit; leaves BP8 instance 1 untouched)
+    ad_hex = build_bprf_adv_hex(mac)
+    if ad_hex:
+        subprocess.run(
+            ["btmgmt", "--index", "0", "add-adv", "-g", "-d", ad_hex, str(BPRF_ADV_INSTANCE)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+    return mac
+
+
+def remove_bprf_beacon() -> None:
+    subprocess.run(
+        ["btmgmt", "--index", "0", "rm-adv", str(BPRF_ADV_INSTANCE)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+
+
 def serve_rfcomm(channel: int, upstream: UpstreamHttp, cereal: CerealFallback) -> None:
+    atexit.register(remove_bprf_beacon)
+
+    def beacon_watchdog() -> None:
+        while True:
+            ensure_bt_connectable_and_beacon()
+            time.sleep(10.0)
+
+    threading.Thread(target=beacon_watchdog, daemon=True).start()
+
     while True:
         srv = None
         try:
+            mac = ensure_bt_connectable_and_beacon()
             srv = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            try:
+                srv.setsockopt(SOL_BLUETOOTH, BT_SECURITY, struct.pack("BB", BT_SECURITY_LOW, 0))
+            except OSError:
+                pass
             srv.bind((socket.BDADDR_ANY, channel))
             srv.listen(2)
-            print(f"[bp-rfcomm] listening on Bluetooth RFCOMM channel {channel} (upstream={upstream.base})", flush=True)
+            print(f"[bp-rfcomm] listening on Bluetooth RFCOMM channel {channel} (mac={mac or '?'}, upstream={upstream.base})", flush=True)
             while True:
                 conn, peer = srv.accept()
                 threading.Thread(target=handle_client, args=(conn, peer, upstream, cereal), daemon=True).start()

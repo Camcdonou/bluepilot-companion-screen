@@ -9,7 +9,7 @@
 #include "json.h"
 
 struct BpBond {
-  std::string name, mac, service;
+  std::string name, mac, rfcommMac, service;
   std::vector<uint8_t> secret;  // 32 bytes
   bool valid() const { return !service.empty() && secret.size() == 32; }
 };

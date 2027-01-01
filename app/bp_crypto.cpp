@@ -280,6 +280,7 @@ bool bpLoadBond(const std::string& path, BpBond& out) {
     const std::string k = s.substr(0, eq), v = s.substr(eq + 1);
     if (k == "name") out.name = v;
     else if (k == "mac") out.mac = v;
+    else if (k == "rfcomm_mac") out.rfcommMac = v;
     else if (k == "service") out.service = v;
     else if (k == "secret") secretHex = v;
   }
@@ -301,9 +302,11 @@ bool bpSaveBond(const std::string& path, const BpBond& bond) {
     for (char c : s) if (c != '\n' && c != '\r') o += c;
     return o;
   };
-  const std::string cn = clean(bond.name), cm = clean(bond.mac), cs = clean(bond.service), hx = bpHexEncode(bond.secret);
-  const bool ok = fprintf(f, "name=%s\nmac=%s\nservice=%s\nsecret=%s\n",
-                          cn.c_str(), cm.c_str(), cs.c_str(), hx.c_str()) > 0 &&
+  const std::string cn = clean(bond.name), cm = clean(bond.mac), crm = clean(bond.rfcommMac), cs = clean(bond.service), hx = bpHexEncode(bond.secret);
+  const bool ok = fprintf(f, "name=%s\nmac=%s\n%s%s%sservice=%s\nsecret=%s\n",
+                          cn.c_str(), cm.c_str(),
+                          crm.empty() ? "" : "rfcomm_mac=", crm.c_str(), crm.empty() ? "" : "\n",
+                          cs.c_str(), hx.c_str()) > 0 &&
                   !fflush(f) && !fsync(fileno(f));
   return !fclose(f) && ok && !rename(next.c_str(), path.c_str());
 }

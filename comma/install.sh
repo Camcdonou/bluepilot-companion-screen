@@ -21,7 +21,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.4.0"
+INSTALLER_VERSION="0.4.2"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
@@ -718,7 +718,8 @@ After=bluetooth.service btattach.service network.target
 
 [Service]
 Type=simple
-User=${BP_SERVICE_USER:-comma}
+User=${BP_SERVICE_USER:-root}
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=$PYTHON -u $DEST/bp_rfcomm_bridge.py --channel $CHANNEL --upstream $UPSTREAM
 Restart=always
 RestartSec=3
