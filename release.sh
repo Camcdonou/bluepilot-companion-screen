@@ -39,10 +39,18 @@ dev)
 	limactl shell --workdir=/ tina-builder sh -c '$HOME/tina-pi/test.sh'
 	[ "$(inside out/tiny-tina-update.tar)" = "$version" ] || stop "The build has another version in it"
 	mkdir -p "$at"; cp out/tiny-tina-update.tar "$at/update.tar"
-	gzip -c out/tiny-tina.img > "$at/new-card.img.gz"
+	cp out/tiny-tina.img.gz "$at/new-card.img.gz"
 	sign dev "$version" "$at/update.tar" "$2" "$at/update.signed"
-	# The open source parts have to come with their sources. They seldom change, so each set is up only once.
-	limactl shell --workdir=/ tina-builder sh -c 'cd $HOME/out && make legal-info >$HOME/legal.log 2>&1 && cat legal-info/manifest.csv legal-info/buildroot.config' > "$at/parts"
+	# The open source parts have to come with their sources. Only rebuild/upload when Buildroot packages or kernel/busybox configs change.
+	limactl shell --workdir=/ tina-builder sh -c '
+		set -e
+		stamp=$( { grep -vE "^BR2_TARGET_GENERIC_(HOSTNAME|ISSUE)=" $HOME/tina-pi/configs/tina_pi4_defconfig; cat $HOME/tina-pi/board/linux.fragment $HOME/tina-pi/board/busybox.fragment; } | sha256sum | cut -c 1-64 )
+		if [ ! -s $HOME/out/legal-info/manifest.csv ] || [ "$(cat $HOME/out/.legal-stamp 2>/dev/null)" != "$stamp" ]; then
+			(cd $HOME/out && make legal-info >$HOME/legal.log 2>&1)
+			echo "$stamp" > $HOME/out/.legal-stamp
+		fi
+		cat $HOME/out/legal-info/manifest.csv $HOME/tina-pi/board/linux.fragment $HOME/tina-pi/board/busybox.fragment
+	' > "$at/parts"
 	parts=sources-$(shasum -a 256 "$at/parts" | cut -c 1-12)
 	if ! gh release view "$parts" >/dev/null 2>&1; then
 		limactl shell --workdir=/ tina-builder sh -c 'tar -C $HOME/out -cf - legal-info' > "$at/sources.tar"

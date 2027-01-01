@@ -147,7 +147,7 @@ truck: `LIVE=1 COMMA=127.0.0.1 shot <folder> 10 10 10` draws pictures of it. `--
 
 ## Building
 
-Buildroot itself and build outputs (`out/`, `app/assets.bin`) are intentionally gitignored. Building from source produces `out/tiny-tina.img` (full SD card image) and `out/tiny-tina-update.tar` (OTA bundle).
+Buildroot itself and build outputs (`out/`, `app/assets.bin`) are intentionally gitignored. Building from source produces `out/tiny-tina.img.gz` (compressed SD card image) and `out/tiny-tina-update.tar` (OTA bundle).
 
 ### Option A: macOS (using Lima)
 
@@ -175,7 +175,7 @@ Buildroot itself and build outputs (`out/`, `app/assets.bin`) are intentionally 
 - [ ] **4. Bake assets, build, and test**
   ```bash
   python3 app/bake.py     # builds app/assets.bin (also run automatically by build.sh)
-  ./build.sh              # puts tiny-tina.img and tiny-tina-update.tar in out/ (first build takes ~20–40 min)
+  ./build.sh              # puts tiny-tina.img.gz and tiny-tina-update.tar in out/ (first build takes ~20–40 min)
   limactl shell --workdir=/ tina-builder sh -c '$HOME/tina-pi/test.sh'
   ```
 

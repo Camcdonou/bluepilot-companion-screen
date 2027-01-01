@@ -6,12 +6,27 @@ cd "$(dirname "$0")"
 linux() { limactl shell --workdir=/ tina-builder sh -c "$1"; }
 [ -e app/assets.bin ] || python3 app/bake.py
 ./vm-sync.sh
-linux 'mkdir -p $HOME/out && cd $HOME/buildroot-2026.11 &&
-	make BR2_EXTERNAL=$HOME/tina-pi O=$HOME/out tina_pi4_defconfig >/dev/null &&
-	cd $HOME/out && make tina-hello-rebuild tina-app-rebuild '"$*"' >$HOME/build.log 2>&1 && make -j9 >>$HOME/build.log 2>&1 ||
-	{ tail -n 30 $HOME/build.log; exit 1; }'
+linux '
+	set -e
+	mkdir -p $HOME/out
+	N=$(nproc)
+	def_stamp=$(sha256sum $HOME/tina-pi/configs/tina_pi4_defconfig $HOME/tina-pi/Config.in $HOME/tina-pi/external.mk $HOME/tina-pi/package/*/Config.in | sha256sum | cut -c 1-64)
+	if [ ! -e $HOME/out/.config ] || [ "$(cat $HOME/out/.defconfig-stamp 2>/dev/null)" != "$def_stamp" ]; then
+		(cd $HOME/buildroot-2026.11 && make BR2_EXTERNAL=$HOME/tina-pi O=$HOME/out tina_pi4_defconfig >/dev/null)
+		echo "$def_stamp" > $HOME/out/.defconfig-stamp
+	fi
+	hello_stamp=$(sha256sum $HOME/tina-pi/package/tina-hello/tina-hello.mk $HOME/tina-pi/package/tina-hello/src/* | sha256sum | cut -c 1-64)
+	rebuild="tina-app-rebuild"
+	if [ ! -d $HOME/out/build/tina-hello-1 ] || [ "$(cat $HOME/out/.hello-stamp 2>/dev/null)" != "$hello_stamp" ]; then
+		rebuild="tina-hello-rebuild $rebuild"
+		echo "$hello_stamp" > $HOME/out/.hello-stamp
+	fi
+	cd $HOME/out
+	make -j$N $rebuild '"$*"' >$HOME/build.log 2>&1 && make -j$N >>$HOME/build.log 2>&1 ||
+		{ tail -n 30 $HOME/build.log; exit 1; }
+'
 mkdir -p out
-for f in tiny-tina.img tiny-tina-update.tar; do
-	linux "gzip -1 -c \$HOME/out/images/$f" | gunzip > "out/$f"
-done
-ls -lh out
+linux 'cat $HOME/out/images/tiny-tina-update.tar' > out/tiny-tina-update.tar
+linux 'gzip -1 -c $HOME/out/images/tiny-tina.img' > out/tiny-tina.img.gz
+rm -f out/tiny-tina.img
+ls -lh out/tiny-tina-update.tar out/tiny-tina.img.gz
