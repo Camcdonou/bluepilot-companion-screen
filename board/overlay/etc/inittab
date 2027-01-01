@@ -1,0 +1,7 @@
+# The picture comes first; everything else catches up behind it.
+::sysinit:/etc/init.d/early
+::respawn:/usr/sbin/tina-run
+::respawn:/sbin/watchdog -F -T 15 -t 5 /dev/watchdog
+::once:/etc/init.d/late
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/stop

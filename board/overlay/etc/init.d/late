@@ -1,0 +1,35 @@
+#!/bin/sh
+# Storage, SSH and the network, after the picture is on its way.
+exec >/run/late.log 2>&1
+set -x
+hostname -F /etc/hostname
+ip link set lo up
+mount -o ro /dev/mmcblk0p1 /boot
+modprobe pwm-bcm2835  # the lamp; the app looks for it once /data is there
+
+# The only part of the card that is written to in normal use. If it is ever
+# beyond repair, carry on without it so SSH still works.
+e2fsck -p /dev/mmcblk0p4
+mount -o noatime /dev/mmcblk0p4 /data || mount -t tmpfs tmpfs /data
+mkdir -p -m 700 /data/ssh /data/login
+# Whoever may log in: their public key goes in ssh.pub, beside wifi.txt on the card. It isn't part of the system.
+if [ -s /boot/ssh.pub ] && ! grep -q PRIVATE /boot/ssh.pub; then (umask 077; tr -d '\r' < /boot/ssh.pub > /data/login/authorized_keys); fi
+tina-update after
+
+dropbear -s -R
+i=0
+until [ -e /sys/class/net/eth0 ] || [ $i -ge 50 ]; do i=$((i + 1)); sleep 0.1; done
+ip link set eth0 up
+udhcpc -i eth0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/udhcpc.eth0.pid
+# After an update Tina goes back to the home Wi-Fi once, if that is where it was.
+if [ "$(cat /data/wifi/next 2>/dev/null)" = home ]; then
+	echo hotspot > /data/wifi/next
+	tina-wifi home &
+else
+	{ tina-wifi hotspot || tina-wifi home; } &
+fi
+mdnsd
+ntpd -p pool.ntp.org
+
+# An updated system that doesn't prove itself goes back to the old one.
+if tina-update trying; then tina-update prove || reboot; fi

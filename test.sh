@@ -1,0 +1,146 @@
+#!/bin/sh
+# Tries the update and Wi-Fi scripts on pretend cards. Runs on Linux with
+# BusyBox, the same tools the Pi has: ./test.sh
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+bin=$t/bin; mkdir "$bin"
+for a in $(busybox --list); do ln -s "$(command -v busybox)" "$bin/$a"; done
+command -v wpa_passphrase >/dev/null || {
+	printf '#!/bin/sh\n[ ${#2} -ge 8 ] || exit 1\nprintf "network={\\n\\tssid=\\"%%s\\"\\n\\t#psk=\\"%%s\\"\\n\\tpsk=abc123\\n}\\n" "$1" "$2"\n' > "$bin/wpa_passphrase"; chmod +x "$bin/wpa_passphrase"; }
+ran=0 bad=0
+ok() { ran=$((ran + 1)); if ! eval "$2"; then bad=$((bad + 1)); echo "FAILED: $1"; fi; }
+up() { PATH=$bin BOOT=$t/boot CARD=$t/part CMDLINE=$t/cmdline WORK=$t/work WIFI=$t/wifi STATUS=$t/status busybox sh "$here/board/overlay/usr/sbin/tina-update" "$@"; }
+
+fresh() {
+	rm -rf "$t/boot" "$t/slot"; mkdir -p "$t/boot/a" "$t/boot/b" "$t/slot/overlays"
+	cp "$here/board/config.txt" "$t/boot/"
+	echo old > "$t/boot/a/kernel8.img"; echo old > "$t/boot/b/kernel8.img"
+	head -c 3000000 /dev/zero > "$t/part2"; head -c 3000000 /dev/zero > "$t/part3"
+	echo "root=/dev/mmcblk0p2 ro" > "$t/cmdline"
+	head -c 1234567 /dev/urandom > "$t/slot/rootfs.squashfs"
+	echo new > "$t/slot/kernel8.img"; echo dtb > "$t/slot/bcm2711-rpi-4-b.dtb"; echo r > "$t/slot/overlays/README"
+	cp "$here/board/config.txt" "$t/slot/"; echo "root=@ROOT@ ro" > "$t/slot/cmdline.txt"
+	pack
+}
+pack() { (cd "$t/slot" && rm -f SHA256SUMS && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > "$t/sums"; mv "$t/sums" SHA256SUMS); tar -C "$t/slot" -cf "$t/u.tar" .; }
+
+fresh
+ok "starts on a" '[ "$(up status | head -n1)" = "running a, normal a" ]'
+ok "nothing on trial" '! up trying'
+mkdir -p "$t/wifi"; echo "home Connected" > "$t/status"
+ok "installs" 'up install < "$t/u.tar" >/dev/null'
+ok "comes back to the home Wi-Fi" '[ "$(cat "$t/wifi/next")" = home ]'
+ok "system b written" 'head -c 1234567 "$t/part3" | cmp -s - "$t/slot/rootfs.squashfs"'
+ok "system a untouched" 'cmp -s -n 3000000 "$t/part2" /dev/zero'
+ok "old start-up files untouched" '[ "$(cat "$t/boot/a/kernel8.img")" = old ]'
+ok "new start-up files in b" '[ "$(cat "$t/boot/b/kernel8.img")" = new ]'
+ok "b starts from its own part" 'grep -q "root=/dev/mmcblk0p3" "$t/boot/b/cmdline.txt"'
+ok "a is still normal" 'grep -q "^os_prefix=a/" "$t/boot/config.txt"'
+ok "b is the trial" 'grep -q "^os_prefix=b/" "$t/boot/tryboot.txt"'
+echo "root=/dev/mmcblk0p3 ro" > "$t/cmdline"
+ok "b is on trial" 'up trying'
+ok "no update during a trial" '! up install < "$t/u.tar" 2>/dev/null'
+ok "keep" 'up keep >/dev/null'
+ok "b is normal now" '[ "$(up status | head -n1)" = "running b, normal b" ] && ! up trying'
+ok "next one goes to a" 'up install < "$t/u.tar" >/dev/null && grep -q "^os_prefix=a/" "$t/boot/tryboot.txt" && grep -q mmcblk0p2 "$t/boot/a/cmdline.txt"'
+
+fresh; echo changed >> "$t/slot/rootfs.squashfs"; tar -C "$t/slot" -cf "$t/u.tar" .
+ok "damaged update refused" '! up install < "$t/u.tar" 2>/dev/null'
+ok "damaged update changes nothing" '[ "$(cat "$t/boot/b/kernel8.img")" = old ] && [ ! -e "$t/boot/tryboot.txt" ] && cmp -s -n 3000000 "$t/part3" /dev/zero'
+fresh; head -c 500000 "$t/u.tar" > "$t/cut.tar"
+ok "cut-off update refused" '! up install < "$t/cut.tar" 2>/dev/null && [ ! -e "$t/boot/tryboot.txt" ]'
+fresh; rm "$t/slot/config.txt"; pack
+ok "missing file refused" '! up install < "$t/u.tar" 2>/dev/null && [ "$(cat "$t/boot/b/kernel8.img")" = old ]'
+
+wifi() { PATH=$bin WIFI=$t/wifi TYPED=$t/w.txt busybox sh "$here/board/overlay/usr/sbin/tina-wifi" conf "$1" > "$t/w.conf"; }
+cp "$here/board/wifi.txt" "$t/w.txt"; wifi home
+ok "empty wifi.txt adds nothing" '! grep -q ssid "$t/w.conf"'
+ok "no hotspot without a name" '! wifi hotspot 2>/dev/null'
+printf 'name=My "Home" $5\r\npassword=pa ss=w$rd\r\n' > "$t/w.txt"; wifi home
+ok "odd names survive" 'grep -q "ssid=4d792022486f6d6522202435$" "$t/w.conf"'
+ok "scrambled password only" 'grep -qE "^	psk=[0-9a-f]+$" "$t/w.conf" && ! grep -q "w.rd" "$t/w.conf"'
+printf 'name=one\npassword=password1\n' > "$t/wifi/home1"; printf 'name=two\npassword=\n' > "$t/wifi/home2"; wifi home
+ok "every home network is there" '[ "$(grep -c "^network" "$t/w.conf")" = 3 ]'
+ok "open network" '[ "$(grep -c "key_mgmt=NONE" "$t/w.conf")" = 1 ]'
+printf 'name=comma\npassword=password2\n' > "$t/wifi/hotspot"
+ok "hotspot" 'wifi hotspot && grep -q "^ssid2=636f6d6d61$" "$t/w.conf" && grep -qE "^wpa_psk=[0-9a-f]+$" "$t/w.conf" && grep -q "^hw_mode=a$" "$t/w.conf" && ! grep -q password2 "$t/w.conf"'
+# the app, or the plain screen if it can't stay up
+mkdir -p "$t/app" "$t/fake" "$t/run"
+printf '#!/bin/sh\nexit 1\n' > "$t/app/tina"
+printf '#!/bin/sh\necho plain\n' > "$t/fake/tina-hello"
+chmod +x "$t/app/tina" "$t/fake/tina-hello"
+app() { PATH=$t/fake:$bin RUN=$t/run APP=$t/app busybox sh "$here/board/overlay/usr/sbin/tina-run"; }
+ok "a broken app is tried three times" 'app; app; [ -z "$(app)" ]'
+ok "then the plain screen" '[ "$(app)" = plain ]'
+# the lamp, on a pretend dimmer
+mkdir -p "$t/chip/pwm0" "$t/data"; printf "#!/bin/sh\n" > "$t/fake/killall"; chmod +x "$t/fake/killall"
+lamp() { PATH=$t/fake:$bin RUN=$t/run CHIP=$t/chip FILE=$t/data/lamp busybox sh "$here/board/overlay/usr/sbin/tina-lamp" "$@"; }
+ok "lamp try" 'lamp try 40 && [ "$(cat "$t/chip/pwm0/duty_cycle")" = 400000 ] && [ "$(cat "$t/chip/pwm0/period")" = 1000000 ]'
+ok "lamp keep, backwards too" 'lamp keep 60 0 && [ "$(cat "$t/data/lamp")" = "1000 60 0" ]'
+ok "lamp refuses nonsense" '! lamp keep 5 5 2>/dev/null && ! lamp keep 101 0 2>/dev/null && ! lamp try x 2>/dev/null && ! lamp keep 1 2 9 2>/dev/null && [ "$(cat "$t/data/lamp")" = "1000 60 0" ]'
+ok "lamp forget" 'lamp forget && [ ! -e "$t/data/lamp" ]'
+# the Update button's part, against a pretend GitHub
+for a in curl openssl flock timeout; do [ -e "$bin/$a" ] || ln -s "$(command -v $a)" "$bin/$a"; done
+web=$t/web; mkdir -p "$web/releases/latest/download" "$web/releases/download/dev-latest" "$web/releases/download/v0.2.0" "$t/run"
+python3 "$here/test_github.py" "$web" "$t/port" & server=$!
+trap 'kill $server 2>/dev/null; rm -rf "$t"' EXIT
+until [ -s "$t/port" ]; do sleep 0.1; done
+openssl genpkey -algorithm ed25519 -out "$t/ours.key" 2>/dev/null; openssl pkey -in "$t/ours.key" -pubout -out "$t/ours.pub"
+openssl genpkey -algorithm ed25519 -out "$t/other.key" 2>/dev/null
+printf '0.1.0\nbuilt some day\n' > "$t/version"; echo "home Connected" > "$t/status"
+printf '#!/bin/sh\n[ -e "%s/noapp" ] || echo 123\n' "$t" > "$t/fake/pidof"; chmod +x "$t/fake/pidof"
+get() { PATH=$t/fake:$bin PIDOF=$t/fake/pidof REPO=http://127.0.0.1:$(cat "$t/port") ONLY==http KEY=$t/ours.pub VERSION=$t/version DIR=$t/dl RUN=$t/run PACE=${PACE:-0.05} \
+	BOOT=$t/boot CARD=$t/part CMDLINE=$t/cmdline WORK=$t/work WIFI=$t/wifi STATUS=$t/status "$t/sbin/tina-update" "$@"; }
+mkdir "$t/sbin"; { echo "#!$bin/sh"; tail -n +2 "$here/board/overlay/usr/sbin/tina-update"; } > "$t/sbin/tina-update"; chmod +x "$t/sbin/tina-update"
+says() { cat "$t/run/update"; }
+notes() { printf 'version=%s\nchannel=%s\nsize=%s\nsha256=%s\nnote=%s\n' "$2" "$1" "$(wc -c < "$t/u.tar")" "$(sha256sum < "$t/u.tar" | cut -c 1-64)" "${3:-}"; }
+sign() { openssl pkeyutl -sign -inkey "$1" -rawin -in "$2" -out "$t/sig"; { openssl base64 -A -in "$t/sig"; echo; cat "$2"; } > "$3"; }
+dev=$web/releases/download/dev-latest/update.signed stable=$web/releases/latest/download/update.signed tar=$web/releases/download/v0.2.0/update.tar
+fresh; cp "$t/u.tar" "$tar"
+ok "nothing out yet" 'get look stable && [ "$(says)" = "nothing stable" ]'
+notes dev 0.2.0 "Map and more" > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"
+ok "a new dev version" 'get look dev && [ "$(says)" = "ready 0.2.0 2 Map and more" ]'
+ok "still no stable one" 'get look stable && [ "$(says)" = "nothing stable" ]'
+cp "$dev" "$stable"
+ok "a dev version can't pass for stable" '! get look stable 2>/dev/null && [ "$(says)" = "failed That update isn'"'"'t signed by us" ]'
+sign "$t/other.key" "$t/n" "$dev"
+ok "someone else's signature" '! get look dev 2>/dev/null && says | grep -q "^failed.*signed" && ! get get dev 2>/dev/null && [ ! -e "$t/boot/tryboot.txt" ]'
+sign "$t/ours.key" "$t/n" "$dev"; sed -i 's/^version=.*/version=0.9.0/' "$dev"
+ok "changed after signing" '! get look dev 2>/dev/null'
+head -c 40 "$dev" > "$t/x"; mv "$t/x" "$dev"; ok "cut-off notes" '! get look dev 2>/dev/null'
+: > "$dev"; ok "empty notes" '! get look dev 2>/dev/null'
+head -c 9000 /dev/urandom > "$dev"; ok "rubbish" '! get look dev 2>/dev/null'
+notes dev '0.2.0;reboot' > "$t/n2"; sign "$t/ours.key" "$t/n2" "$dev"; ok "an odd version number" '! get look dev 2>/dev/null'
+notes dev 0.1.0 > "$t/n2"; sign "$t/ours.key" "$t/n2" "$dev"; ok "the one it has" 'get look dev && [ "$(says)" = "none 0.1.0" ]'
+ok "no internet" '! REPO= PATH=$t/fake:$bin ONLY==http KEY=$t/ours.pub VERSION=$t/version DIR=$t/dl RUN=$t/run REPO=http://127.0.0.1:1 "$t/sbin/tina-update" look dev 2>/dev/null && [ "$(says)" = "failed Couldn'"'"'t reach GitHub" ]'
+ok "only secure connections" '! REPO=http://127.0.0.1:$(cat "$t/port") PATH=$t/fake:$bin KEY=$t/ours.pub VERSION=$t/version DIR=$t/dl RUN=$t/run "$t/sbin/tina-update" look dev 2>/dev/null'
+sign "$t/ours.key" "$t/n" "$dev"; get look dev
+ok "get says its channel" '! get get stable 2>/dev/null && ! get get other 2>/dev/null'
+get look dev; : > "$web/asked"
+ok "gets and installs" 'get get dev && [ "$(says)" = "restarting 0.2.0" ] && head -c 1234567 "$t/part3" | cmp -s - "$t/slot/rootfs.squashfs" && grep -q "^os_prefix=b/" "$t/boot/tryboot.txt"'
+ok "leaves no download behind" '! ls "$t/dl" | grep -q part$'
+ok "a is still normal after it" 'grep -q "^os_prefix=a/" "$t/boot/config.txt"'
+echo "root=/dev/mmcblk0p3 ro" > "$t/cmdline"; cp "$t/version" "$t/was"; printf '0.2.0\nbuilt later\n' > "$t/version"
+ok "says it is being tried" 'get after && [ "$(says)" = "trying 0.2.0" ]'
+ok "no other one during that" '! get get dev 2>/dev/null'
+get after; echo "10.1" > "$t/run/tina-first-picture"; echo "home Looking for home Wi-Fi" > "$t/status"
+ok "not kept without Wi-Fi" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
+echo "hotspot Ready" > "$t/status"; touch "$t/noapp"
+ok "not kept without the app" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
+rm "$t/noapp"
+printf '#!/bin/sh\necho $$\n' > "$t/fake/pidof"; ok "not kept when the app keeps starting over" '! PACE=0.005 get prove'
+printf '#!/bin/sh\necho 123\n' > "$t/fake/pidof"
+ok "kept when it all works" 'get prove >/dev/null && grep -q "^os_prefix=b/" "$t/boot/config.txt" && [ "$(says)" = "done 0.2.0" ] && [ ! -e "$t/dl/trying" ]'
+fresh; cp "$t/u.tar" "$tar"; cp "$t/was" "$t/version"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev; echo 0.2.0 > "$t/dl/trying"
+ok "tells when the old one is back" 'get after && says | grep -q "^failed 0.2.0 didn.t finish" && [ ! -e "$t/dl/trying" ]'
+get look dev; touch "$web/drops"; : > "$web/asked"
+ok "goes on after being cut off" 'get get dev && [ "$(says)" = "restarting 0.2.0" ] && [ "$(grep -c "bytes=" "$web/asked")" -ge 2 ]'
+fresh; cp "$t/u.tar" "$tar"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev
+head -c 900000 "$t/u.tar" > "$web/short"; mv "$web/short" "$tar"; rm "$web/drops"
+ok "a file that is too short" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download was damaged" ] && [ ! -e "$t/boot/tryboot.txt" ]'
+head -c "$(wc -c < "$t/u.tar")" /dev/urandom > "$tar"
+ok "another file of the same size" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download was damaged" ] && [ ! -e "$t/boot/tryboot.txt" ] && cmp -s -n 3000000 "$t/part3" /dev/zero'
+rm "$tar"; ok "a file that is gone" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download stopped" ]'
+cp "$t/u.tar" "$tar"; notes stable 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$stable"
+ok "the same file as stable" 'get look stable && get get stable && [ "$(says)" = "restarting 0.2.0" ]'
+echo "$ran checks, $bad failed"; [ $bad = 0 ]

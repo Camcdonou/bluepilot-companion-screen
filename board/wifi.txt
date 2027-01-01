@@ -1,0 +1,4 @@
+# Your home Wi-Fi, so Tiny Tina can be updated at home.
+# Type after the = signs, save, and eject the card.
+name=
+password=

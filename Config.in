@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_TINA_PATH/package/tina-hello/Config.in"
+source "$BR2_EXTERNAL_TINA_PATH/package/tina-app/Config.in"

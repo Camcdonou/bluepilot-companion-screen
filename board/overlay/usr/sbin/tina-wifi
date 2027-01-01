@@ -1,0 +1,135 @@
+#!/bin/sh
+# Tina's Wi-Fi has two modes, and it always starts as a hotspot:
+#   tina-wifi hotspot   its own 5 GHz network, for the comma
+#   tina-wifi home      joins the home Wi-Fi, for updates
+#   tina-wifi status    "<mode> <what's happening>"
+# Names and passwords live only on its card, in /data/wifi/hotspot, in
+# /data/wifi/home* and in wifi.txt, as name= and password= lines.
+saved=${WIFI:-/data/wifi}
+typed=${TYPED:-/boot/wifi.txt}
+channel=36
+
+field() { tr -d '\r' < "$1" | sed -n "s/^$2=//p" | tail -n 1; }
+hex() { printf %s "$1" | hexdump -v -e '1/1 "%02x"'; }
+scramble() { wpa_passphrase "$1" "$2" | sed -n 's/^[[:space:]]*psk=//p'; }
+say() { echo "$*" > /run/wifi-status.new; mv /run/wifi-status.new /run/wifi-status; }
+
+hotspot_conf() {
+	name=$(field "$saved/hotspot" name)
+	key=$(scramble "$name" "$(field "$saved/hotspot" password)")
+	[ -n "$name" ] && [ -n "$key" ] || return 1
+	cat <<-END
+		interface=wlan0
+		driver=nl80211
+		country_code=US
+		ieee80211d=1
+		hw_mode=a
+		channel=$channel
+		ieee80211n=1
+		ieee80211ac=1
+		wmm_enabled=1
+		ssid2=$(hex "$name")
+		auth_algs=1
+		wpa=2
+		wpa_key_mgmt=WPA-PSK
+		rsn_pairwise=CCMP
+		wpa_psk=$key
+	END
+}
+
+home_conf() {
+	echo "country=US"
+	for file in "$saved"/home* "$typed"; do
+		[ -e "$file" ] || continue
+		name=$(field "$file" name)
+		password=$(field "$file" password)
+		[ -n "$name" ] || continue
+		echo "network={"
+		echo "	scan_ssid=1"
+		echo "	ssid=$(hex "$name")"
+		if [ -n "$password" ]; then
+			echo "	psk=$(scramble "$name" "$password")"
+		else
+			echo "	key_mgmt=NONE"
+		fi
+		echo "}"
+	done
+}
+
+stop() {
+	for p in watch udhcpc hostapd supplicant; do
+		[ -e /run/wifi-$p.pid ] && kill "$(cat /run/wifi-$p.pid)" 2>/dev/null
+		rm -f /run/wifi-$p.pid
+	done
+	killall udhcpd 2>/dev/null
+	sleep 1
+	ip addr flush dev wlan0
+	ip link set wlan0 down
+}
+
+radio() {
+	[ -e /sys/class/net/wlan0 ] || modprobe brcmfmac
+	i=0
+	until [ -e /sys/class/net/wlan0 ]; do
+		i=$((i + 1)); [ $i -lt 100 ] || { say "off No Wi-Fi radio"; exit 1; }
+		sleep 0.1
+	done
+}
+
+online() { iw dev wlan0 link | grep -q '^Connected' && ip -4 addr show dev wlan0 | grep -q inet; }
+
+# At home until the home Wi-Fi is out of reach, then back to the hotspot, so
+# driving off in the wrong mode sorts itself out.
+watch() {
+	missing=0
+	while sleep 3; do
+		if online; then missing=0; say "home Connected"; else missing=$((missing + 3)); say "home Looking for home Wi-Fi"; fi
+		[ $missing -lt 45 ] || break
+	done
+	rm -f /run/wifi-watch.pid
+	exec "$0" hotspot
+}
+
+umask 077
+case "$1" in
+conf)
+	"$2_conf" ;;
+status)
+	cat /run/wifi-status 2>/dev/null || echo "off Starting" ;;
+watch)
+	watch ;;
+hotspot)
+	radio
+	hotspot_conf > /run/hotspot.conf || { say "off No hotspot name saved"; exit 1; }
+	say "hotspot Starting"
+	stop
+	hostapd -B -P /run/wifi-hostapd.pid /run/hotspot.conf || { say "off The hotspot didn't start"; exit 1; }
+	# The same addresses the 4-inch screen used
+	ip addr add 192.168.4.1/24 dev wlan0
+	touch /run/udhcpd.leases
+	cat > /run/udhcpd.conf <<-END
+		interface wlan0
+		start 192.168.4.2
+		end 192.168.4.20
+		lease_file /run/udhcpd.leases
+		option subnet 255.255.255.0
+		option router 192.168.4.1
+		option lease 86400
+	END
+	udhcpd -S /run/udhcpd.conf
+	say "hotspot Ready" ;;
+home)
+	home_conf > /run/home.conf
+	grep -q 'ssid=' /run/home.conf || { say "$(cut -d' ' -f1 /run/wifi-status) No home Wi-Fi saved"; exit 1; }
+	radio
+	say "home Looking for home Wi-Fi"
+	stop
+	ip link set wlan0 up
+	iw dev wlan0 set power_save off
+	wpa_supplicant -B -P /run/wifi-supplicant.pid -i wlan0 -c /run/home.conf
+	udhcpc -i wlan0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/wifi-udhcpc.pid >/dev/null 2>&1
+	setsid "$0" watch >/dev/null 2>&1 </dev/null &
+	echo $! > /run/wifi-watch.pid ;;
+*)
+	echo "tina-wifi hotspot | home | status" >&2; exit 1 ;;
+esac

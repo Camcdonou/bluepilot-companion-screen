@@ -1,0 +1,8 @@
+config BR2_PACKAGE_TINA_HELLO
+	bool "tina-hello"
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_STB
+	select BR2_PACKAGE_DEJAVU
+	help
+	  The first picture on the screen, shown until the real app is on,
+	  and the small helper that tries out an updated system once.

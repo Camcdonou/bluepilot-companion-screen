@@ -1,0 +1,51 @@
+// Finds the comma and keeps asking it how things are, ten times a second. Also takes
+// it what the keys and the settings ask for, with the PIN, and asks whether that is the right one.
+#pragma once
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "json.h"
+
+class Link {
+ public:
+  Link() : side([this] { loop(); }) {}
+  ~Link() { quit = true; side.join(); }
+  bool take(Json& out);            // the newest answer, once
+  float silence() const;           // seconds since the comma last answered
+  std::string address() const;     // "" until it is found
+  enum Pin { NO_PIN, WAITING, RIGHT, WRONG, LOCKED, NOT_WANTED };  // waiting: for the comma to be there; not wanted: it has no PIN of its own
+  void tryPin(const std::string& digits);  // once, as soon as the comma is there: it locks after a few wrong ones
+  Pin pin() const { return pinIs; }
+  enum To { CONTROL, ROAD, SETTINGS, PLACES };   // what the keys ask of A-ICBM, right away or as one of the settings, or what the menu changes
+  void send(To to, int id, const std::string& fields, const std::string& digits);  // once; a newer one replaces one that is still waiting
+  struct Reply { int id = 0, code = 0; Json body; };  // code 0: no answer
+  bool reply(To to, Reply& out);
+  void watch(bool close) { every = close ? 2 : 10; }   // how often to ask for the comma's settings, in seconds
+  bool takeMenu(Json& out);                // the list of them, when it is new
+  bool takeValues(Json& out);              // and what they are
+  bool hasMenu() const { return !noMenu; } // false: this comma said it has none
+ private:
+  void loop();
+  static int ask(const std::string& ip, int port, const std::string& request, std::string& body, double most = 1.2);  // what it answered with, 200 is good; 0: nothing
+  void post(To to, const std::string& where, int port);
+  void settings(const std::string& where, int port);
+  struct Letter { int id = 0; std::string fields, digits; double at = 0; } letter[PLACES];
+  Reply said[PLACES];
+  Json menu, values;
+  std::string menuVer;             // of the list we have
+  double nextSettings = 0;
+  std::atomic<int> every{10};
+  std::atomic<bool> noMenu{false};
+  int slow = 0;                    // how often that was when it last asked
+  std::string pinToTry;
+  std::atomic<Pin> pinIs{NO_PIN};
+  mutable std::mutex m;
+  Json newest;
+  bool fresh = false;
+  double answered = -1e9;
+  std::string ip;
+  std::atomic<bool> quit{false};
+  std::thread side;  // last: it uses everything above
+};

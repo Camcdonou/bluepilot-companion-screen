@@ -1,0 +1,159 @@
+#!/bin/sh
+# There are two copies of the system on the card, a and b. An update goes onto
+# the one that isn't running and is started once as a trial. "keep" makes it
+# the normal one; without that, the next power-up uses the old one again.
+#
+# "look" asks GitHub what the newest version is and "get" installs it. Both
+# believe only what was signed with the key that belongs to /etc/tina-update.pub.
+# How it's going is one line in /run/update, for the app: "<state> <version> <more>".
+set -e
+boot=${BOOT:-/boot}
+card=${CARD:-/dev/mmcblk0p}
+cmdline=${CMDLINE:-/proc/cmdline}
+work=${WORK:-/tmp/update}
+repo=${REPO:-https://github.com/Camcdonou/bluepilot-companion-screen}
+only=${ONLY:-=https}
+key=${KEY:-/etc/tina-update.pub}
+here=${VERSION:-/etc/tina-version}
+dir=${DIR:-/data/tina/update}
+run=${RUN:-/run}
+
+die() { echo "$*" >&2; exit 1; }
+running() { if grep -q 'root=/dev/mmcblk0p3' "$cmdline"; then echo b; else echo a; fi; }
+normal() { sed -n 's/^os_prefix=\([ab]\)\/.*/\1/p' "$boot/config.txt"; }
+unlock() { [ -n "$BOOT" ] || mount -o remount,rw "$boot"; }
+lock() { sync; [ -n "$BOOT" ] || mount -o remount,ro "$boot"; }
+
+say() { echo "$*" > "$run/update.new"; mv "$run/update.new" "$run/update"; }
+fail() { say "failed $*"; echo "$*" >&2; exit 1; }
+web() { curl -sSL --proto "$only" --proto-redir "$only" --connect-timeout 15 "$@"; }
+size() { if [ -e "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+field() { sed -n "s/^$1=//p" "$dir/notes" | head -n 1; }
+
+# Takes "signed" apart: its first line is the signature of all the others.
+believe() {
+	[ -s "$dir/signed" ] || return 1
+	head -n 1 "$dir/signed" | openssl base64 -d -A > "$dir/signature" 2>/dev/null || return 1
+	tail -n +2 "$dir/signed" > "$dir/notes"
+	openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$dir/notes" -sigfile "$dir/signature" >/dev/null 2>&1 || return 1
+	version=$(field version) bytes=$(field size) sum=$(field sha256)
+	[ "$(field channel)" = "$1" ] &&
+		echo "$version" | grep -qE '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' &&
+		echo "$bytes" | grep -qE '^[1-9][0-9]{0,8}$' && echo "$sum" | grep -qE '^[0-9a-f]{64}$'
+}
+
+# Without the right time no website can be trusted, and the Pi has no clock of its own.
+clock() {
+	[ "$(date +%Y)" -ge 2026 ] || timeout 20 ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 || true
+	[ "$(date +%Y)" -ge 2026 ]
+}
+
+from() {
+	case "$1" in
+	stable) echo "$repo/releases/latest/download/update.signed" ;;
+	dev) echo "$repo/releases/download/dev-latest/update.signed" ;;
+	*) die "Pick stable or dev" ;;
+	esac
+}
+
+case "$1" in
+look)
+	from=$(from "$2")
+	exec 9> "$run/update.lock"; flock 9
+	say checking
+	mkdir -p "$dir"
+	clock || fail "The clock isn't set yet"
+	rm -f "$dir/signed" "$dir/notes"
+	code=$(web --max-time 40 --max-filesize 4096 -o "$dir/signed" -w '%{http_code}' "$from" 2>/dev/null 9>&-) || fail "Couldn't reach GitHub"
+	[ "$code" != 404 ] || { say "nothing $2"; exit 0; }
+	[ "$code" = 200 ] || fail "GitHub had a problem"
+	believe "$2" || { rm -f "$dir/signed" "$dir/notes"; fail "That update isn't signed by us"; }
+	if [ "$version" = "$(head -n 1 "$here")" ]; then say "none $version"
+	else say "ready $version $(((bytes + 999999) / 1000000)) $(field note | tr -cd ' -~' | cut -c 1-90)"; fi ;;
+get)
+	from "$2" >/dev/null
+	exec 9> "$run/update.lock"; flock -n 9 || die "Already busy with an update"
+	[ "$(running)" = "$(normal)" ] || fail "The last update is still being tried"
+	believe "$2" || fail "That update isn't signed by us"
+	part=$dir/$sum.part
+	for f in "$dir"/*.part; do [ "$f" = "$part" ] || rm -f "$f"; done
+	[ "$(size "$part")" -le "$bytes" ] || rm -f "$part"
+	say "getting $version $(($(size "$part") * 100 / bytes))"
+	tries=0
+	while [ "$(size "$part")" -lt "$bytes" ]; do  # goes on where it was, also after a restart
+		web -f -C - --speed-limit 2000 --speed-time 30 --max-filesize "$bytes" -o "$part" "$repo/releases/download/v$version/update.tar" 2>/dev/null 9>&- &
+		while kill -0 $! 2>/dev/null; do say "getting $version $(($(size "$part") * 100 / bytes))"; sleep "${PACE:-1}"; done
+		if wait $!; then break; fi
+		tries=$((tries + 1)); [ $tries -lt 5 ] || fail "The download stopped"
+		sleep "${PACE:-3}"
+	done
+	[ "$(sha256sum < "$part" | cut -c 1-64)" = "$sum" ] || { rm -f "$part"; fail "The download was damaged"; }
+	say "installing $version"
+	echo "$version" > "$dir/trying"; sync
+	why=$("$0" install < "$part" 2>&1 9>&-) || { rm -f "$dir/trying"; fail "$(echo "$why" | tail -n 1)"; }
+	rm -f "$part"
+	say "restarting $version" ;;
+after)  # what became of the last one: at power-on, and when it is kept
+	[ -e "$dir/trying" ] || exit 0
+	version=$(cat "$dir/trying")
+	if [ "$(running)" != "$(normal)" ]; then say "trying $version"
+	elif [ "$version" = "$(head -n 1 "$here")" ]; then rm -f "$dir/trying"; say "done $version"
+	else rm -f "$dir/trying"; say "failed $version didn't finish, so the old one is back"; fi ;;
+prove)  # keeps the one on trial once the same app and the Wi-Fi have worked for a minute
+	good=0 left=120 was=
+	while [ $left -gt 0 ]; do
+		sleep "${PACE:-5}"
+		left=$((left - 1))
+		[ "$(running)" != "$(normal)" ] || break
+		app=$("${PIDOF:-pidof}" tina || true)
+		case "$(cat "${STATUS:-/run/wifi-status}" 2>/dev/null)" in
+		"hotspot Ready" | "home Connected" | *" No hotspot name saved" | *" No home Wi-Fi saved") ;;
+		*) app= ;;
+		esac
+		if [ -n "$app" ] && [ "$app" = "$was" ] && [ -s "$run/tina-first-picture" ]; then good=$((good + 1)); else good=0; fi
+		was=$app
+		[ $good -lt 12 ] || { "$0" keep; break; }
+	done
+	[ "$(running)" = "$(normal)" ] || exit 1
+	"$0" after ;;
+trying)
+	[ "$(running)" != "$(normal)" ] ;;
+status)
+	echo "running $(running), normal $(normal)"
+	cat /etc/tina-version 2>/dev/null || true ;;
+keep)
+	[ "$(running)" != "$(normal)" ] || { echo "Already the normal one"; exit 0; }
+	unlock
+	cp "$boot/tryboot.txt" "$boot/config.new"
+	sync
+	mv "$boot/config.new" "$boot/config.txt"
+	lock
+	echo "Kept: $(running) is the normal one now" ;;
+install)
+	[ "$(running)" = "$(normal)" ] || die "This one is still on trial: keep it, or restart to go back"
+	if [ "$(running)" = a ]; then to=b; part=3; else to=a; part=2; fi
+	rm -rf "$work"; mkdir -p "$work"
+	tar -C "$work" -xf -
+	(cd "$work" && sha256sum -c SHA256SUMS >/dev/null) || die "The update arrived damaged; nothing was changed"
+	for f in rootfs.squashfs kernel8.img bcm2711-rpi-4-b.dtb cmdline.txt config.txt overlays/README; do
+		[ -e "$work/$f" ] || die "The update is missing $f; nothing was changed"
+	done
+	size=$(wc -c < "$work/rootfs.squashfs")
+	want=$(sha256sum < "$work/rootfs.squashfs")
+	dd if="$work/rootfs.squashfs" of="$card$part" bs=1M conv=fsync,notrunc 2>/dev/null
+	[ -n "$BOOT" ] || echo 3 > /proc/sys/vm/drop_caches
+	[ "$(head -c "$size" "$card$part" | sha256sum)" = "$want" ] || die "The card didn't store it right; staying on the old one"
+	unlock
+	rm -rf "$boot/$to" "$boot/tryboot.txt"
+	mkdir "$boot/$to"
+	cp -r "$work/kernel8.img" "$work/bcm2711-rpi-4-b.dtb" "$work/overlays" "$boot/$to/"
+	sed "s|@ROOT@|/dev/mmcblk0p$part|" "$work/cmdline.txt" > "$boot/$to/cmdline.txt"
+	sed "s|^os_prefix=.*|os_prefix=$to/|" "$work/config.txt" > "$boot/tryboot.txt"
+	lock
+	rm -rf "$work"
+	case "$(cat "${STATUS:-/run/wifi-status}" 2>/dev/null)" in home*) echo home > "${WIFI:-/data/wifi}/next" ;; esac
+	echo "Installed as $to. Restarting to try it."
+	[ -n "$BOOT" ] || setsid sh -c 'sleep 1; umount /data; tina-tryboot' >/dev/null 2>&1 </dev/null & ;;
+*)
+	die "tina-update status | install < update.tar | keep | look stable or dev | get stable or dev" ;;
+esac

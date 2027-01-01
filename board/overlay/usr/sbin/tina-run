@@ -1,0 +1,19 @@
+#!/bin/sh
+# Keeps the app on the screen; init starts this again whenever it ends. If the
+# app can't stay up, the plain screen with the Wi-Fi keys takes over, so that
+# Tina can still be reached and repaired.
+run=${RUN:-/run}
+at=${APP:-/usr/share/tina}
+[ -x /tmp/app/tina ] && at=/tmp/app  # one being tried out by app-run.sh
+
+fails=$(cat "$run/tina-fails" 2>/dev/null || echo 0)
+[ "$fails" -lt 3 ] || exec tina-hello
+
+began=$(cut -d. -f1 /proc/uptime)
+cd "$at" && ./tina >> "$run/tina.log" 2>&1
+code=$?
+took=$(($(cut -d. -f1 /proc/uptime) - began))
+# only quick ends count; app-run.sh sets the count back to 0 after a swap
+if [ $took -lt 20 ]; then echo $((fails + 1)) > "$run/tina-fails"; else echo 1 > "$run/tina-fails"; fi
+echo "stopped with $code after $took seconds" >> "$run/tina.log"
+sleep 0.2

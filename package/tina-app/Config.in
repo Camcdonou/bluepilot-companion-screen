@@ -1,0 +1,6 @@
+config BR2_PACKAGE_TINA_APP
+	bool "tina-app"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_LIBDRM
+	help
+	  What Tiny Tina shows: the road, the views and the settings.

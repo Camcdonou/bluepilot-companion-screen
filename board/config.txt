@@ -1,0 +1,27 @@
+# Which of the two systems to start. tina-update changes this line.
+os_prefix=a/
+
+# The slim start-up file: no camera or video decoding, which Tina has no use for
+start_file=start4cd.elf
+fixup_file=fixup4cd.dat
+gpu_mem=16
+kernel=kernel8.img
+arm_64bit=1
+arm_boost=1
+
+# Don't stop to look for things this truck doesn't have
+boot_delay=0
+disable_splash=1
+camera_auto_detect=0
+display_auto_detect=0
+force_eeprom_read=0
+disable_poe_fan=1
+auto_initramfs=0
+
+# Linux runs the screen itself
+dtoverlay=vc4-kms-v3d
+# Dims the lamp behind the strip from pin 12
+dtoverlay=pwm,pin=18,func=2
+max_framebuffers=2
+disable_fw_kms_setup=1
+disable_overscan=1

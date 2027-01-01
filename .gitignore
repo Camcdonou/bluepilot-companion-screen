@@ -1,0 +1,7 @@
+.DS_Store
+# Keys and what the build makes
+authorized_keys
+*.key
+out/
+# Made by app/bake.py
+app/assets.bin
