@@ -35,7 +35,10 @@ dev)
 	git fetch -q origin dev
 	[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/dev)" ] || stop "Push it first"
 	if gh release view "v$version" >/dev/null 2>&1; then stop "$version is out already: raise VERSION"; fi
-	./build.sh
+	if [ "${KEEP_VM:-0}" != 1 ]; then
+		trap 'limactl stop tina-builder >/dev/null 2>&1 || true' EXIT
+	fi
+	KEEP_VM=1 ./build.sh
 	limactl shell --workdir=/ tina-builder sh -c '$HOME/tina-pi/test.sh'
 	[ "$(inside out/tiny-tina-update.tar)" = "$version" ] || stop "The build has another version in it"
 	mkdir -p "$at"; cp out/tiny-tina-update.tar "$at/update.tar"

@@ -3,6 +3,12 @@
 # After changing board/linux.fragment: ./build.sh linux-reconfigure
 set -e
 cd "$(dirname "$0")"
+if [ "$(limactl list --format '{{.Status}}' tina-builder 2>/dev/null)" != Running ]; then
+	limactl start tina-builder
+fi
+if [ "${KEEP_VM:-0}" != 1 ]; then
+	trap 'limactl stop tina-builder >/dev/null 2>&1 || true' EXIT
+fi
 linux() { limactl shell --workdir=/ tina-builder sh -c "$1"; }
 [ -e app/assets.bin ] || python3 app/bake.py
 ./vm-sync.sh
