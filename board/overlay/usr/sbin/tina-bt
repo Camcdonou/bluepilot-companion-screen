@@ -96,6 +96,10 @@ scan)
 	fi
 	printf 'SCANNING\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
 	bluetoothctl power on >/dev/null 2>&1 || true
+	# Drop stale cached BP-XXXX pairing advertisements so only active windows appear
+	bluetoothctl devices 2>/dev/null | awk '/Device .* BP-[0-9A-Fa-f]{4}$/ {print $2}' | while read -r oldmac; do
+		[ -n "$oldmac" ] && bluetoothctl remove "$oldmac" >/dev/null 2>&1 || true
+	done
 	bluetoothctl --timeout 6 scan le >/dev/null 2>&1 || true
 	if out=$(bluetoothctl devices 2>/dev/null); then
 		printf '%s\n' "$out" | scan_parse > "$scan_out.new"

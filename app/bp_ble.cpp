@@ -60,6 +60,14 @@ void BpBle::writeBtStatusFile(const std::string& line) const {
   }
 }
 
+void BpBle::requestCode(const std::string& mac, const std::string& name) {
+  {
+    std::lock_guard<std::mutex> l(m);
+    codeReq = {true, toUpper(mac), name};
+  }
+  setPairStatus(PAIR_CODE_WAIT, "Requesting code from " + name + "\u2026");
+}
+
 void BpBle::pair(const std::string& mac, const std::string& name, const std::string& digits6, const std::string& deviceName) {
   {
     std::lock_guard<std::mutex> l(m);
@@ -472,7 +480,33 @@ static bool connectAndResolve(DBusConnection* bus, const std::string& wantMac, c
   devMacOut = found->addr;
 
   if (!found->connected) {
-    if (!callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) return false;
+    if (!callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) {
+      // Stale BlueZ cache entry (e.g. rotated pairing window): remove and rediscover once
+      DBusMessage* rm = dbus_message_new_method_call(BLUEZ_DEST, ADAPTER_PATH, "org.bluez.Adapter1", "RemoveDevice");
+      if (rm) {
+        const char* p = devPathOut.c_str();
+        dbus_message_append_args(rm, DBUS_TYPE_OBJECT_PATH, &p, DBUS_TYPE_INVALID);
+        DBusError err;
+        dbus_error_init(&err);
+        if (DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, rm, 2000, &err)) dbus_message_unref(rep);
+        if (dbus_error_is_set(&err)) dbus_error_free(&err);
+        dbus_message_unref(rm);
+      }
+      startLeDiscovery(bus);
+      const double retryUntil = monoNow() + 5.0;
+      found = nullptr;
+      while (!quit && monoNow() < retryUntil) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        fetchManagedObjects(bus, st);
+        found = findIn(st);
+        if (found) break;
+      }
+      stopDiscovery(bus);
+      if (!found) return false;
+      devPathOut = found->path;
+      devMacOut = found->addr;
+      if (!found->connected && !callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) return false;
+    }
   }
 
   const double resolveUntil = monoNow() + 6.0;
@@ -522,6 +556,29 @@ void BpBle::loop() {
 
     if (forgetReq.exchange(false)) {
       writeBtStatusFile("ready Ready");
+    }
+
+    // 0. Handle pending code-display request (writes 0x01 so comma reveals the 6-digit code)
+    CodeReq creq;
+    {
+      std::lock_guard<std::mutex> l(m);
+      if (codeReq.pending) { creq = codeReq; codeReq.pending = false; }
+    }
+    if (creq.pending) {
+      std::string devPath, charPath, svcUuid, devMac;
+      if (!connectAndResolve(bus, creq.mac, "", quit, devPath, charPath, svcUuid, devMac)) {
+        setPairStatus(PAIR_FAIL, "Could not reach comma \u2014 re-scan while Pair is open");
+        continue;
+      }
+      BpBytes r1;
+      const bool ok = gattWrite(bus, charPath, {0x01}) && gattRead(bus, charPath, r1) && r1.size() >= 6 && r1[0] == 1;
+      callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
+      if (ok) {
+        setPairStatus(PAIR_CODE_READY, "Enter the 6-digit code on comma");
+      } else {
+        setPairStatus(PAIR_FAIL, "Pairing window closed \u2014 tap Pair on comma");
+      }
+      continue;
     }
 
     // 1. Handle any pending 6-digit pairing request first

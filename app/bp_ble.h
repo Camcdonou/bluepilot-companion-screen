@@ -11,7 +11,7 @@
 
 class BpBle {
  public:
-  enum PairState { PAIR_IDLE, PAIR_WORKING, PAIR_OK, PAIR_FAIL };
+  enum PairState { PAIR_IDLE, PAIR_CODE_WAIT, PAIR_CODE_READY, PAIR_WORKING, PAIR_OK, PAIR_FAIL };
   struct PairStatus {
     PairState state = PAIR_IDLE;
     std::string message;
@@ -25,7 +25,8 @@ class BpBle {
   BpBle();
   ~BpBle();
 
-  // Trigger 6-digit SPAKE2 pairing from Setup Hub.
+  // Request 6-digit code display on comma (writes 0x01) and complete SPAKE2 pairing from Setup Hub.
+  void requestCode(const std::string& mac, const std::string& name);
   void pair(const std::string& mac, const std::string& name, const std::string& digits6, const std::string& deviceName);
   void forget();
   void bookmark();
@@ -53,6 +54,10 @@ class BpBle {
   void setPairStatus(PairState st, const std::string& msg);
   void writeBtStatusFile(const std::string& line) const;
 
+  struct CodeReq {
+    bool pending = false;
+    std::string mac, name;
+  };
   struct PairReq {
     bool pending = false;
     std::string mac, name, digits, deviceName;
@@ -63,6 +68,7 @@ class BpBle {
   };
 
   mutable std::mutex m;
+  CodeReq codeReq;
   PairReq pairReq;
   PairStatus pairSt;
   WriteReq writeReq;

@@ -356,12 +356,12 @@ void Settings::drawBtHub(Canvas& c) const {
   } else if (btScanState == "scanning") {
     c.box(602, 84, 856, 156, 14, CARD);
     c.text(1030, 144, "Scanning for BluePilot commas\u2026", 26, TEAL);
-    c.text(1030, 184, "On your comma: Settings \u203a Companion \u203a Pair", 18, SOFT, false);
+    c.text(1030, 184, "Ignition off: Comma \u203a Companion \u203a Pair", 18, SOFT, false);
   } else if (btScan.empty()) {
     c.box(602, 84, 856, 156, 14, CARD);
     const std::string msg = !btScanState.empty() ? btScanState : "No commas found yet";
     fit(c, 1030, 144, msg, 24, 800, !btScanState.empty() ? AMBER : WHITE, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "Open Companion \u203a Pair on your comma, then tap Scan.", 18, SOFT, false);
+    c.text(1030, 184, "With ignition off: open Companion \u203a Pair on comma, then Scan.", 18, SOFT, false);
   } else {
     const int pages = std::max(1, ((int)btScan.size() + 5) / 6);
     const int page = std::clamp(btPage, 0, pages - 1);
@@ -397,7 +397,7 @@ void Settings::drawBtHub(Canvas& c) const {
     c.box(BT_SCAN.x, BT_SCAN.y, BT_SCAN.w, BT_SCAN.h, BT_SCAN.r, canScan ? TEAL : KEY);
     c.text(BT_SCAN.x + BT_SCAN.w / 2, BT_SCAN.y + BT_SCAN.h / 2, btScanState == "scanning" ? "Scanning\u2026" : "Scan", 22, canScan ? BLACK : FAINT);
     if (btScan.size() <= 6)
-      c.text(808, 278, "Comma: Settings \u203a Companion \u203a Pair", 17, SOFT, false, LEFT);
+      c.text(808, 278, "Ignition off: Comma \u203a Companion \u203a Pair", 17, SOFT, false, LEFT);
   }
 }
 
@@ -455,6 +455,11 @@ void Settings::tapBtHub(float x, float y) {
       if (d.prio >= 1) {
         btTargetMac = d.mac;
         btTargetName = d.name;
+        btPairMac = d.mac;
+        btPairName = d.name;
+        btCodeAsked = true;
+        btPairState = BpBle::PAIR_CODE_WAIT;
+        btPairMsg = "Requesting code\u2026";
         typed.clear();
         question = BT_CODE;
       } else {
@@ -475,7 +480,15 @@ static int btPadAt(float x, float y) {
 void Settings::drawBtCode(Canvas& c) const {
   c.box(584, 4, 888, 312, 18, PANEL);
   fit(c, 604, 34, "Pair " + btTargetName, 24, 270, WHITE, true, LEFT, 0.7f);
-  c.text(604, 66, "6-digit code on comma", 17, SOFT, false, LEFT);
+  const std::string sub = btPairState == BpBle::PAIR_CODE_WAIT  ? "Requesting code\u2026"
+                        : btPairState == BpBle::PAIR_CODE_READY ? "6-digit code on comma"
+                        : btPairState == BpBle::PAIR_FAIL       ? btPairMsg
+                        : "6-digit code on comma";
+  const Rgb subC = btPairState == BpBle::PAIR_CODE_WAIT  ? TEAL
+                 : btPairState == BpBle::PAIR_CODE_READY ? GREEN
+                 : btPairState == BpBle::PAIR_FAIL       ? AMBER
+                 : SOFT;
+  fit(c, 604, 66, sub, 16, 276, subC, false, LEFT, 0.6f);
   for (int i = 0; i < 6; i++) {
     const float bx = 890 + i * 68.0f;
     const bool active = i == (int)typed.size();

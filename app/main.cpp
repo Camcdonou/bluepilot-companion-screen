@@ -226,6 +226,10 @@ int main() {
     }
     if (settings.wifiScanAsked) { settings.wifiScanAsked = false; run("tina-wifi", "scan"); }
     if (settings.btScanAsked) { settings.btScanAsked = false; run("tina-bt", "scan"); }
+    if (settings.btCodeAsked) {
+      settings.btCodeAsked = false;
+      link.requestBleCode(settings.btPairMac, settings.btPairName);
+    }
     if (settings.btPairAsked) {
       settings.btPairAsked = false;
       link.pairBle(settings.btPairMac, settings.btPairName, settings.btPairCode, settings.deviceName);

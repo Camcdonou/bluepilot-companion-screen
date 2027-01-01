@@ -108,6 +108,7 @@ class Settings {
   bool btScanAsked = false;            // run tina-bt scan
   bool btForgetAsked = false;          // run tina-bt forget
   bool btBookmarkAsked = false;        // send native BP8 bookmark (op 12)
+  bool btCodeAsked = false;            // send 0x01 over BLE so comma displays its 6-digit code
   bool btPairAsked = false;            // pair native BP8 BLE with 6-digit code
   std::string btPairMac, btPairName, btPairCode;
   bool nameChanged = false;            // deviceName changed; apply hostname live

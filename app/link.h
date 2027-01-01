@@ -30,6 +30,7 @@ class Link {
   bool hasMenu() const { return !noMenu || rfcomm.alive() || ble.connected(); } // false: this comma said it has none
   bool settingsOnline() const { return silence() < 3 || ble.connected(); }
   // Native BluePilot 8 BLE pairing & status
+  void requestBleCode(const std::string& mac, const std::string& name) { ble.requestCode(mac, name); }
   void pairBle(const std::string& mac, const std::string& name, const std::string& digits, const std::string& deviceName) {
     ble.pair(mac, name, digits, deviceName);
   }
