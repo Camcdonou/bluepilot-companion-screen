@@ -23,16 +23,9 @@ i=0
 until [ -e /sys/class/net/eth0 ] || [ $i -ge 50 ]; do i=$((i + 1)); sleep 0.1; done
 ip link set eth0 up
 udhcpc -i eth0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/udhcpc.eth0.pid
-# After an update or when paired over Bluetooth, prefer Home Wi-Fi so both
-# devices keep normal Wi-Fi and OTA updates work automatically in the driveway.
-if [ "$(cat /data/wifi/next 2>/dev/null)" = home ]; then
-	echo hotspot > /data/wifi/next
-	tina-wifi home &
-elif [ -s /data/tina/bp-bond ]; then
-	{ tina-wifi home || tina-wifi hotspot; } &
-else
-	{ tina-wifi hotspot || tina-wifi home; } &
-fi
+# Wi-Fi stays in station (Home) mode for updates and SSH; comma connects over Bluetooth.
+rm -f /data/wifi/next
+tina-wifi home &
 mdnsd
 ntpd -p pool.ntp.org
 

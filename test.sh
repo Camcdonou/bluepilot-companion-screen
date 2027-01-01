@@ -55,7 +55,7 @@ ok "missing file refused" '! up install < "$t/u.tar" 2>/dev/null && [ "$(cat "$t
 wifi() { PATH=$bin WIFI=$t/wifi TYPED=$t/w.txt busybox sh "$here/board/overlay/usr/sbin/tina-wifi" conf "$1" > "$t/w.conf"; }
 cp "$here/board/wifi.txt" "$t/w.txt"; wifi home
 ok "empty wifi.txt adds nothing" '! grep -q ssid "$t/w.conf"'
-ok "no hotspot without a name" '! wifi hotspot 2>/dev/null'
+ok "hotspot mode is disabled" '! PATH=$bin busybox sh "$here/board/overlay/usr/sbin/tina-wifi" hotspot 2>/dev/null'
 printf 'name=My "Home" $5\r\npassword=pa ss=w$rd\r\n' > "$t/w.txt"; wifi home
 ok "odd names survive" 'grep -q "ssid=4d792022486f6d6522202435$" "$t/w.conf"'
 ok "scrambled password only" 'grep -qE "^	psk=[0-9a-f]+$" "$t/w.conf" && ! grep -q "w.rd" "$t/w.conf"'
@@ -66,8 +66,6 @@ ok "open network" '[ "$(grep -c "key_mgmt=NONE" "$t/w.conf")" = 1 ]'
 : > "$t/wifi/no-boot"; wifi home
 ok "no-boot suppresses boot wifi.txt" '[ "$(grep -c "^network" "$t/w.conf")" = 2 ] && ! grep -q "4d792022486f6d6522202435" "$t/w.conf"'
 rm -f "$t/wifi/no-boot"
-printf 'name=comma\npassword=password2\n' > "$t/wifi/hotspot"
-ok "hotspot" 'wifi hotspot && grep -q "^ssid2=636f6d6d61$" "$t/w.conf" && grep -qE "^wpa_psk=[0-9a-f]+$" "$t/w.conf" && grep -q "^hw_mode=a$" "$t/w.conf" && ! grep -q password2 "$t/w.conf"'
 cat > "$t/scan.raw" <<'EOF'
 BSS aa:bb:cc:dd:ee:01(on wlan0)
 	signal: -72.00 dBm
@@ -149,11 +147,15 @@ ok "says it is being tried" 'get after && [ "$(says)" = "trying 0.2.0" ]'
 ok "no other one during that" '! get get dev 2>/dev/null'
 get after; echo "10.1" > "$t/run/tina-first-picture"; echo "home Looking for home Wi-Fi" > "$t/status"
 ok "not kept without Wi-Fi" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
-echo "hotspot Ready" > "$t/status"; touch "$t/noapp"
+echo "home Connected" > "$t/status"; touch "$t/noapp"
 ok "not kept without the app" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
 rm "$t/noapp"
 printf '#!/bin/sh\necho $$\n' > "$t/fake/pidof"; ok "not kept when the app keeps starting over" '! PACE=0.005 get prove'
 printf '#!/bin/sh\necho 123\n' > "$t/fake/pidof"
+echo "home Not connected" > "$t/status"
+ok "kept when Wi-Fi is idle (no saved network)" 'get prove >/dev/null && grep -q "^os_prefix=b/" "$t/boot/config.txt" && [ "$(says)" = "done 0.2.0" ] && [ ! -e "$t/dl/trying" ]'
+fresh; cp "$t/u.tar" "$tar"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev; get get dev
+echo "root=/dev/mmcblk0p3 ro" > "$t/cmdline"; printf '0.2.0\nbuilt later\n' > "$t/version"; get after; echo "10.1" > "$t/run/tina-first-picture"; echo "home Connected" > "$t/status"
 ok "kept when it all works" 'get prove >/dev/null && grep -q "^os_prefix=b/" "$t/boot/config.txt" && [ "$(says)" = "done 0.2.0" ] && [ ! -e "$t/dl/trying" ]'
 fresh; cp "$t/u.tar" "$tar"; cp "$t/was" "$t/version"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev; echo 0.2.0 > "$t/dl/trying"
 ok "tells when the old one is back" 'get after && says | grep -q "^failed 0.2.0 didn.t finish" && [ ! -e "$t/dl/trying" ]'

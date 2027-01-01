@@ -1,16 +1,14 @@
 #!/bin/sh
-# On-device Wi-Fi has two modes:
-#   tina-wifi hotspot          its own 5 GHz network, for the comma
-#   tina-wifi home             joins the home Wi-Fi (or stays idle in Home mode to scan)
-#   tina-wifi disconnect       disconnects from home Wi-Fi while staying in Home mode
-#   tina-wifi forget [ssid]    forgets one or all saved home Wi-Fi networks
-#   tina-wifi scan             scans nearby networks (Home mode) into /run/wifi-scan
+# On-device Wi-Fi (station / Home mode only; comma uses Bluetooth):
+#   tina-wifi home             joins the saved Wi-Fi (or stays idle to scan)
+#   tina-wifi disconnect       disconnects from Wi-Fi while keeping the radio up
+#   tina-wifi forget [ssid]    forgets one or all saved Wi-Fi networks
+#   tina-wifi scan             scans nearby networks into /run/wifi-scan
 #   tina-wifi status           "<mode> <what's happening>"
-# Names and passwords live only on its card, in /data/wifi/hotspot, in
-# /data/wifi/home* and in wifi.txt, as name= and password= lines.
+# Names and passwords live only on its card, in /data/wifi/home* and in
+# /boot/wifi.txt, as name= and password= lines.
 saved=${WIFI:-/data/wifi}
 typed=${TYPED:-/boot/wifi.txt}
-channel=36
 
 field() { tr -d '\r' < "$1" 2>/dev/null | sed -n "s/^$2=//p" | tail -n 1; }
 hex() { printf %s "$1" | hexdump -v -e '1/1 "%02x"'; }
@@ -18,7 +16,6 @@ scramble() { wpa_passphrase "$1" "$2" | sed -n 's/^[[:space:]]*psk=//p'; }
 say() { echo "$*" > /run/wifi-status.new; mv /run/wifi-status.new /run/wifi-status; }
 say_ssid() { printf '%s\n' "$1" > /run/wifi-ssid.new; mv /run/wifi-ssid.new /run/wifi-ssid; }
 scan_out=${SCAN:-/run/wifi-scan}
-bt_bond=${BT_BOND:-/data/tina/bp-bond}
 lock_file=${WIFI_LOCK:-/run/wifi.lock}
 
 take_lock() {
@@ -45,29 +42,6 @@ scan_parse() {
 		for (n in best) printf "%d\t%d\t%s\n", best[n], sec[n], n
 	}
 	' | sort -rn -k1,1
-}
-
-hotspot_conf() {
-	name=$(field "$saved/hotspot" name)
-	key=$(scramble "$name" "$(field "$saved/hotspot" password)")
-	[ -n "$name" ] && [ -n "$key" ] || return 1
-	cat <<-END
-		interface=wlan0
-		driver=nl80211
-		country_code=US
-		ieee80211d=1
-		hw_mode=a
-		channel=$channel
-		ieee80211n=1
-		ieee80211ac=1
-		wmm_enabled=1
-		ssid2=$(hex "$name")
-		auth_algs=1
-		wpa=2
-		wpa_key_mgmt=WPA-PSK
-		rsn_pairwise=CCMP
-		wpa_psk=$key
-	END
 }
 
 emit_home_net() {
@@ -123,24 +97,17 @@ radio() {
 
 online() { iw dev wlan0 link | grep -q '^Connected' && ip -4 addr show dev wlan0 | grep -q inet; }
 
-# At home until the home Wi-Fi is out of reach, then back to the hotspot, so
-# driving off in the wrong mode sorts itself out. When paired over Bluetooth,
-# stay in Home mode so we quietly rejoin home Wi-Fi on return.
+# Keep watching the Wi-Fi link so we quietly rejoin home Wi-Fi when back in range.
 watch() {
-	missing=0
 	while sleep 3; do
 		if online; then
-			missing=0; say "home Connected"
+			say "home Connected"
 			say_ssid "$(iw dev wlan0 link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | head -n 1)"
 		else
-			missing=$((missing + 3)); say "home Looking for home Wi-Fi"
+			say "home Looking for home Wi-Fi"
 			rm -f /run/wifi-ssid
 		fi
-		if [ -s "$bt_bond" ]; then missing=0; continue; fi
-		[ $missing -lt 45 ] || break
 	done
-	rm -f /run/wifi-watch.pid /run/wifi-ssid
-	exec "$0" hotspot
 }
 
 start_home_station() {
@@ -169,26 +136,8 @@ status)
 watch)
 	watch ;;
 hotspot)
-	take_lock
-	radio
-	hotspot_conf > /run/hotspot.conf || { say "off No hotspot name saved"; exit 1; }
-	say "hotspot Starting"
-	stop
-	hostapd -B -P /run/wifi-hostapd.pid /run/hotspot.conf || { say "off The hotspot didn't start"; exit 1; }
-	# The same addresses the 4-inch screen used
-	ip addr add 192.168.4.1/24 dev wlan0
-	touch /run/udhcpd.leases
-	cat > /run/udhcpd.conf <<-END
-		interface wlan0
-		start 192.168.4.2
-		end 192.168.4.20
-		lease_file /run/udhcpd.leases
-		option subnet 255.255.255.0
-		option router 192.168.4.1
-		option lease 86400
-	END
-	udhcpd -S /run/udhcpd.conf
-	say "hotspot Ready" ;;
+	echo "Hotspot mode is disabled; connect to your comma over Bluetooth." >&2
+	exit 1 ;;
 home)
 	take_lock
 	start_home_station ;;
@@ -211,14 +160,8 @@ forget)
 		rm -f "$saved"/home*
 		: > "$saved/no-boot"
 	fi
-	if [ ! -e /run/wifi-hostapd.pid ] || ! kill -0 "$(cat /run/wifi-hostapd.pid)" 2>/dev/null; then
-		start_home_station
-	fi ;;
+	start_home_station ;;
 scan)
-	if [ -e /run/wifi-hostapd.pid ] && kill -0 "$(cat /run/wifi-hostapd.pid)" 2>/dev/null; then
-		printf 'ERR Switch to Home mode to scan\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
-		exit 1
-	fi
 	radio
 	ip link set wlan0 up
 	printf 'SCANNING\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
@@ -233,5 +176,5 @@ scan)
 scan-parse)
 	scan_parse ;;
 *)
-	echo "tina-wifi hotspot | home | disconnect | forget [ssid] | scan | status" >&2; exit 1 ;;
+	echo "tina-wifi home | disconnect | forget [ssid] | scan | status" >&2; exit 1 ;;
 esac

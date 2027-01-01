@@ -14,7 +14,7 @@
 int main(int n, char** v) {
   if (n < 3 || !loadPictures("assets.bin") || !loadFonts("fonts")) { fprintf(stderr, "shot <folder> <step>..., from the app's folder\n"); return 1; }
   Drive d; History h; Settings s; Panel p(d, h, s); Canvas c(WIDE, TALL); Health health;
-  health.wifi = getenv("HOME_WIFI") ? "home" : "hotspot"; health.wifiSays = getenv("HOME_WIFI") ? "Connected" : "Ready"; health.hot = 54; health.fps = 58; health.drawMs = 9.8f; health.minutes = 72;
+  health.wifi = "home"; health.wifiSays = getenv("HOME_WIFI") ? "Connected" : "Not connected"; health.hot = 54; health.fps = 58; health.drawMs = 9.8f; health.minutes = 72;
   if (getenv("HOME_WIFI")) {
     health.wifiSsid = "GarageWiFi";
     health.wifiScan = {{"GarageWiFi", -46, true}, {"Home-5G", -58, true}, {"GuestNet", -68, false}, {"Neighbors", -79, true}, {"ShopAP", -84, true}};
@@ -28,7 +28,7 @@ int main(int n, char** v) {
     health.btScan = {{"02:00:4E:E5:9E:B3", "BP-4E9B", 2}, {"02:00:AA:11:22:33", "BluePilot", 1}, {"6C:4A:85:10:22:99", "Ford SYNC", 0}};
     health.btScanNews = 1;
   }
-  health.busy = 31; health.mhz = 1500; health.address = "192.168.4.1"; health.touchX = 1173; health.touchY = 161;
+  health.busy = 31; health.mhz = 1500; health.address = getenv("HOME_WIFI") ? "192.168.0.142" : ""; health.touchX = 1173; health.touchY = 161;
   health.memoryUsed = 137; health.memoryAll = 3855; health.filesUsed = 0.2f; health.filesAll = 487; health.card = 31; health.signal = getenv("HOME_WIFI") ? -46 : 0;
   for (int i = 0; i < 4; i++) health.cores[i] = 18 + i * 9;
   for (int i = 0; i < Pi::KEEPS; i++) { health.busyWas.push_back(31 + 9 * sinf(i * 0.7f)); health.hotWas.push_back(47 + i * 0.12f); }

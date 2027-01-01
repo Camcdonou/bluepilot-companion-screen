@@ -204,7 +204,7 @@ static int readTouch(int p, int *x, int *y) {
 }
 
 static const struct { const char *name, *why, *mode; } keys[2] = {
-    {"Hotspot", "for the comma", "hotspot"}, {"Home", "for updates", "home"}};
+    {"Home Wi-Fi", "for updates", "home"}, {"Disconnect", "Wi-Fi", "disconnect"}};
 static int keyX, keyY, keyW, keyH, keyGap;
 
 static void drawKeys(const char *mode) {
@@ -246,7 +246,7 @@ int main(void) {
     keyGap = s / 25, keyW = s * 88 / 100, keyH = s * 58 / 100;
     keyX = W - 2 * keyW - keyGap - s / 8, keyY = top + s * 8 / 100;
     dot(x + s / 10, top + s * 25 / 100, s / 10, GREEN);
-    text(x + s * 3 / 10, top + s * 32 / 100, s * .24f, WHITE, "Tiny Tina is up");
+    text(x + s * 3 / 10, top + s * 32 / 100, s * .24f, WHITE, "BluePilot Screen is up");
     double t = uptime();
     snprintf(line, sizeof line, "Linux to picture in %.1f seconds", t);
     text(x, top + s * 55 / 100, s * .11f, GREY, line);
@@ -264,7 +264,7 @@ int main(void) {
             wifiStatus(mode, sizeof mode, what, sizeof what);
             if (strcmp(mode, shown) && looked > busy) { drawKeys(mode); strcpy(shown, mode); }
             addresses(now, sizeof now);
-            snprintf(line, sizeof line, "%s: %s   %s", !strcmp(mode, "home") ? "Home" : !strcmp(mode, "hotspot") ? "Hotspot" : "Wi-Fi", what, now);
+            snprintf(line, sizeof line, "Wi-Fi: %s   %s", what, now);
             if (strcmp(was, line)) {
                 rect(0, top + s * 72 / 100, W, s * 22 / 100, BG);
                 text(x, top + s * 86 / 100, s * .1f, GREEN, line);

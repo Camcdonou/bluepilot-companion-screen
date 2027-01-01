@@ -216,7 +216,7 @@ int main() {
     }
     if (settings.wifiAsked >= 0) {
       const int w = settings.wifiAsked; settings.wifiAsked = -1;
-      run("tina-wifi", w == 2 ? "disconnect" : w == 1 ? "home" : "hotspot");
+      run("tina-wifi", w == 2 ? "disconnect" : "home");
     }
     if (settings.wifiForgetAsked) {
       settings.wifiForgetAsked = false;

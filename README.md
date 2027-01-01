@@ -4,18 +4,17 @@ An open-source, fast-booting Raspberry Pi 4 + Waveshare 11.9" (320 × 1480) touc
 
 It is a tiny read-only Linux image built with [Buildroot](https://buildroot.org) 2026.11 designed to do one job: put a crisp 58 FPS companion display on screen as soon as your vehicle powers on (~10 s power-to-picture, including the BluePilot boot animation).
 
-## Two ways to connect (both keep Wi-Fi free!)
+## Two ways to connect over Bluetooth (Wi-Fi stays free!)
 
 | Mode | Comma setup | What works |
 |---|---|---|
 | **Tier 1 — Native BluePilot 8 Bluetooth LE** *(default)* | **Zero install** — just open BluePilot *Settings → Companion → Pair* and enter the 6-digit code on the Pi | 10 Hz live driving HUD (speed, cruise, path/lanes, lead car, hybrid battery), full parked & driving comma settings, drive bookmarking. Both comma and Pi stay on normal Wi-Fi. |
 | **Tier 2 — Optional Comma Add-on (Bluetooth RFCOMM)** | **1-line install** (`comma/install.sh`, lives outside `/data/openpilot`) | Everything in Tier 1 **plus** GPS for the Pi's offline OpenStreetMap view, speed limits, blind-spot/steering/reverse cues, and bridges `companion_server.py` (A-ICBM live controls & vehicle CAN gauges) over Bluetooth RFCOMM channel 22. |
-| **Wi-Fi fallback** | Shared home Wi-Fi or Pi 5 GHz hotspot | Existing HTTP `:8099` + UDP beacon `:48511` protocol continues to work automatically alongside Bluetooth. |
 
 ### Pairing over Native BluePilot 8 Bluetooth (Tier 1)
 1. On your comma (BluePilot 8): open **Settings → Companion**, turn **Bluetooth** and **Live view while driving** ON, then tap **Pair** to display `BP-XXXX` and a 6-digit code.
 2. On the Pi screen: open **Menu → Setup → Bluetooth**, tap **Scan**, tap **`BP-XXXX`**, and enter the 6-digit code.
-3. Done! Once paired, the Pi automatically prefers **Home Wi-Fi** on boot (so OTA updates happen in your driveway while Bluetooth handles the comma link).
+3. Done! Bluetooth handles the comma link while Wi-Fi stays in station (Home) mode for OTA updates and SSH.
 
 ### Optional Comma Add-on for Offline Map & Full Controls (Tier 2)
 On your comma over SSH (never modifies `/data/openpilot`, survives BluePilot updates):
@@ -51,7 +50,7 @@ To run BluePilot Companion Screen on a Raspberry Pi 4 and Waveshare 11.9" touch 
   - Copy your SSH public key (e.g. `~/.ssh/id_ed25519.pub`) onto `TINA` as `ssh.pub` *(optional, for SSH)*.
   - Eject safely.
 - [ ] **4. Boot and set up on-screen** (~10 s to picture):
-  - **Setup → Wi-Fi:** Switch to Home mode, scan & join home Wi-Fi (or disconnect/forget/switch networks anytime, or configure your own Hotspot SSID & password).
+  - **Setup → Wi-Fi:** Scan & join home Wi-Fi for OTA updates and SSH (disconnect, change password, or forget networks anytime).
   - **Setup → Bluetooth:** Scan and pair with your BluePilot 8 comma using the 6-digit code.
   - **Setup → Device:** Set your custom device name (updates `.local` hostname live), fuel tank size (or EV/Off), and startup animation toggle.
   - **Setup → Updates:** Switch between **Stable** and **Dev** channels with size, live download speed, and confirmation before installing.
@@ -213,21 +212,16 @@ Buildroot itself and build outputs (`out/`, `app/assets.bin`) are intentionally 
 
 ## Wi-Fi
 
-| Mode | What it does |
-|---|---|
-| Hotspot | Its own 5 GHz network, the one the comma already knows from the older screens. Tina always starts in it |
-| Home | Joins the home Wi-Fi, for updates. Out of its reach for about a minute, it goes back to Hotspot |
+Wi-Fi runs in station (Home) mode for OTA updates, NTP time sync, and SSH; the comma connects exclusively over Bluetooth (Hotspot mode is disabled).
 
-The mode is picked under Setup in the settings, or with `tina-wifi hotspot` or
-`tina-wifi home`. The names and passwords are only on Tina's card, in
-`/data/wifi/hotspot` and `/data/wifi/home1`, `home2` and so on:
+Manage networks under **Setup → Wi-Fi**, or via `tina-wifi home`, `tina-wifi disconnect`, `tina-wifi forget [ssid]`, and `tina-wifi scan`. Saved network credentials live only on the Pi's `data` partition in `/data/wifi/home1` as:
 
 ```
 name=
 password=
 ```
 
-`wifi.txt` in the start-up files, which a Mac can open, adds one more home network.
+`wifi.txt` on the boot partition (`TINA`) can pre-seed a home network on first boot until managed on-screen.
 
 ## Getting in
 

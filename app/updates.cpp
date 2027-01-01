@@ -79,7 +79,7 @@ void Settings::openUpdateConfirm(bool autoOpened) {
 
 const char* Settings::updateKey() const {
   if (update.busy()) return nullptr;
-  if (!homeThere) return atHome ? nullptr : "Switch to Home";
+  if (!homeThere) return "Wi-Fi setup";
   switch (update.state) {
     case Update::READY: return update.older(version) ? "Go back" : "Update";
     case Update::FAILED: return "Try again";
@@ -131,8 +131,8 @@ void Settings::drawUpdates(Canvas& c) const {
     case Update::TRYING: big = "Trying out " + v; small = "It stays once the picture and Wi-Fi have worked for a minute."; break;
     default:
       if (!homeThere) {
-        big = atHome ? "Looking for your home Wi-Fi" : "Updates come over your home Wi-Fi";
-        small = atHome ? "Updates need it." : "The comma can't join until you switch back to Hotspot.";
+        big = savedHome.empty() ? "Connect to Wi-Fi for updates" : "Looking for your Wi-Fi";
+        small = "Open Wi-Fi setup to pick a network. Your comma stays on Bluetooth.";
         if (update.state == Update::FAILED) { big = update.more; k = AMBER; }
         break;
       }
@@ -211,7 +211,7 @@ void Settings::tapUpdates(float x, float y) {
   if (in(CLOSE, x, y)) { question = NOTHING; return; }
   const char* const key = updateKey();
   if (in(GO, x, y) && key) {
-    if (!homeThere) { wifiAsked = 1; return; }
+    if (!homeThere) { readSavedWifi(); wifiSub = 0; wifiPage = 0; question = WIFI; return; }
     if (update.state != Update::READY) { promptedVersion.clear(); updateAsked = "look"; update.state = Update::CHECKING; return; }
     if (rolling) { note = "Park first: the screen goes dark for a moment"; return; }
     openUpdateConfirm(false);

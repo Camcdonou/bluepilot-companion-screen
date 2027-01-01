@@ -101,7 +101,7 @@ class Settings {
   static int tabAt(float x, float y);  // or -1
   bool restartAsked = false;           // said yes to
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
-  int wifiAsked = -1;                  // 0 hotspot, 1 home, 2 disconnect
+  int wifiAsked = -1;                  // 1 home, 2 disconnect
   bool wifiScanAsked = false;          // run tina-wifi scan
   bool wifiForgetAsked = false;        // run tina-wifi forget
   std::string wifiForgetSsid;          // empty = forget all saved home networks
@@ -199,8 +199,8 @@ class Settings {
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
   int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
-  enum KeyTarget { KEY_NAME, KEY_WIFI_PASS, KEY_SPOT_NAME, KEY_SPOT_PASS };
+  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
+  enum KeyTarget { KEY_NAME, KEY_WIFI_PASS };
   const char* truck = "";   // what a tap on the truck link says
   Update update;
   std::string version, promptedVersion;
@@ -212,10 +212,10 @@ class Settings {
   std::string wifiMode = "off", wifiSays = "Starting", wifiSsid, wifiScanState;
   std::vector<WifiNet> wifiScan;
   long long wifiScanNews = -1;
-  std::string savedHome, savedSpot, savedSpotPass, joiningSsid;
+  std::string savedHome, joiningSsid;
   std::vector<std::string> savedHomes;
   bool isSavedHome(const std::string& ssid) const;
-  int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 1 hotspot editor, 2 saved network actions
+  int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 2 saved network actions
   std::string btState = "off", btSays = "Starting", btAddr, btScanState;
   std::vector<BtDevice> btScan;
   long long btScanNews = -1;

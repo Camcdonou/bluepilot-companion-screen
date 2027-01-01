@@ -124,7 +124,7 @@ prove)  # keeps the one on trial once the same app and the Wi-Fi have worked for
 		[ "$(running)" != "$(normal)" ] || break
 		app=$("${PIDOF:-pidof}" tina || true)
 		case "$(cat "${STATUS:-/run/wifi-status}" 2>/dev/null)" in
-		"hotspot Ready" | "home Connected" | *" No hotspot name saved" | *" No home Wi-Fi saved") ;;
+		"home Connected" | "home Not connected" | "home Disconnected" | "hotspot Ready" | *" No home Wi-Fi saved") ;;
 		*) app= ;;
 		esac
 		if [ -n "$app" ] && [ "$app" = "$was" ] && [ -s "$run/tina-first-picture" ]; then good=$((good + 1)); else good=0; fi
