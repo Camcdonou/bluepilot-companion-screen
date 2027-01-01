@@ -214,7 +214,16 @@ int main() {
       if (t == Screen::DOWN) { if (!ours) { health.touchX = (int)x; health.touchY = (int)y; } panel.down(x, y); } else if (t == Screen::MOVE) panel.move(x, y); else panel.up();
       if (t != Screen::MOVE && !ours) printf("%s %.0f %.0f: %s\n", t == Screen::DOWN ? "down" : "up", x, y, panel.where().c_str());
     }
-    if (settings.wifiAsked >= 0) { const bool home = settings.wifiAsked == 1; settings.wifiAsked = -1; run("tina-wifi", home ? "home" : "hotspot"); }
+    if (settings.wifiAsked >= 0) {
+      const int w = settings.wifiAsked; settings.wifiAsked = -1;
+      run("tina-wifi", w == 2 ? "disconnect" : w == 1 ? "home" : "hotspot");
+    }
+    if (settings.wifiForgetAsked) {
+      settings.wifiForgetAsked = false;
+      const std::string ssid = settings.wifiForgetSsid;
+      settings.wifiForgetSsid.clear();
+      run("tina-wifi", "forget", ssid.empty() ? nullptr : ssid.c_str());
+    }
     if (settings.wifiScanAsked) { settings.wifiScanAsked = false; run("tina-wifi", "scan"); }
     if (settings.btScanAsked) { settings.btScanAsked = false; run("tina-bt", "scan"); }
     if (settings.btPairAsked) {

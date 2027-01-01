@@ -1,22 +1,30 @@
 #!/bin/sh
-# On-device Wi-Fi has two modes, and it always starts as a hotspot:
-#   tina-wifi hotspot   its own 5 GHz network, for the comma
-#   tina-wifi home      joins the home Wi-Fi, for updates
-#   tina-wifi scan      scans nearby networks (Home mode) into /run/wifi-scan
-#   tina-wifi status    "<mode> <what's happening>"
+# On-device Wi-Fi has two modes:
+#   tina-wifi hotspot          its own 5 GHz network, for the comma
+#   tina-wifi home             joins the home Wi-Fi (or stays idle in Home mode to scan)
+#   tina-wifi disconnect       disconnects from home Wi-Fi while staying in Home mode
+#   tina-wifi forget [ssid]    forgets one or all saved home Wi-Fi networks
+#   tina-wifi scan             scans nearby networks (Home mode) into /run/wifi-scan
+#   tina-wifi status           "<mode> <what's happening>"
 # Names and passwords live only on its card, in /data/wifi/hotspot, in
 # /data/wifi/home* and in wifi.txt, as name= and password= lines.
 saved=${WIFI:-/data/wifi}
 typed=${TYPED:-/boot/wifi.txt}
 channel=36
 
-field() { tr -d '\r' < "$1" | sed -n "s/^$2=//p" | tail -n 1; }
+field() { tr -d '\r' < "$1" 2>/dev/null | sed -n "s/^$2=//p" | tail -n 1; }
 hex() { printf %s "$1" | hexdump -v -e '1/1 "%02x"'; }
 scramble() { wpa_passphrase "$1" "$2" | sed -n 's/^[[:space:]]*psk=//p'; }
 say() { echo "$*" > /run/wifi-status.new; mv /run/wifi-status.new /run/wifi-status; }
 say_ssid() { printf '%s\n' "$1" > /run/wifi-ssid.new; mv /run/wifi-ssid.new /run/wifi-ssid; }
 scan_out=${SCAN:-/run/wifi-scan}
 bt_bond=${BT_BOND:-/data/tina/bp-bond}
+lock_file=${WIFI_LOCK:-/run/wifi.lock}
+
+take_lock() {
+	exec 9>"$lock_file"
+	flock -w 10 9 2>/dev/null || true
+}
 
 scan_parse() {
 	awk '
@@ -62,23 +70,34 @@ hotspot_conf() {
 	END
 }
 
+emit_home_net() {
+	file=$1; prio=$2
+	[ -e "$file" ] || return 0
+	name=$(field "$file" name)
+	password=$(field "$file" password)
+	[ -n "$name" ] || return 0
+	echo "network={"
+	echo "	scan_ssid=1"
+	echo "	ssid=$(hex "$name")"
+	if [ -n "$password" ]; then
+		echo "	key_mgmt=WPA-PSK"
+		echo "	psk=$(scramble "$name" "$password")"
+	else
+		echo "	key_mgmt=NONE"
+	fi
+	[ -n "$prio" ] && echo "	priority=$prio"
+	echo "}"
+}
+
 home_conf() {
 	echo "country=US"
-	for file in "$saved"/home* "$typed"; do
-		[ -e "$file" ] || continue
-		name=$(field "$file" name)
-		password=$(field "$file" password)
-		[ -n "$name" ] || continue
-		echo "network={"
-		echo "	scan_ssid=1"
-		echo "	ssid=$(hex "$name")"
-		if [ -n "$password" ]; then
-			echo "	psk=$(scramble "$name" "$password")"
-		else
-			echo "	key_mgmt=NONE"
-		fi
-		echo "}"
+	for file in "$saved"/home*; do
+		case "$file" in
+			"$saved/home1") emit_home_net "$file" 10 ;;
+			*) emit_home_net "$file" "" ;;
+		esac
 	done
+	[ -e "$saved/no-boot" ] || emit_home_net "$typed" ""
 }
 
 stop() {
@@ -89,8 +108,8 @@ stop() {
 	killall udhcpd 2>/dev/null
 	rm -f /run/wifi-ssid
 	sleep 1
-	ip addr flush dev wlan0
-	ip link set wlan0 down
+	ip addr flush dev wlan0 2>/dev/null || true
+	ip link set wlan0 down 2>/dev/null || true
 }
 
 radio() {
@@ -124,6 +143,23 @@ watch() {
 	exec "$0" hotspot
 }
 
+start_home_station() {
+	home_conf > /run/home.conf
+	radio
+	stop
+	ip link set wlan0 up
+	iw dev wlan0 set power_save off 2>/dev/null || true
+	if ! grep -q 'ssid=' /run/home.conf; then
+		say "home Not connected"
+		return 0
+	fi
+	say "home Looking for home Wi-Fi"
+	wpa_supplicant -B -P /run/wifi-supplicant.pid -i wlan0 -c /run/home.conf
+	udhcpc -i wlan0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/wifi-udhcpc.pid >/dev/null 2>&1
+	setsid "$0" watch >/dev/null 2>&1 </dev/null 9>&- &
+	echo $! > /run/wifi-watch.pid
+}
+
 umask 077
 case "$1" in
 conf)
@@ -133,6 +169,7 @@ status)
 watch)
 	watch ;;
 hotspot)
+	take_lock
 	radio
 	hotspot_conf > /run/hotspot.conf || { say "off No hotspot name saved"; exit 1; }
 	say "hotspot Starting"
@@ -153,17 +190,30 @@ hotspot)
 	udhcpd -S /run/udhcpd.conf
 	say "hotspot Ready" ;;
 home)
-	home_conf > /run/home.conf
-	grep -q 'ssid=' /run/home.conf || { say "$(cut -d' ' -f1 /run/wifi-status) No home Wi-Fi saved"; exit 1; }
+	take_lock
+	start_home_station ;;
+disconnect)
+	take_lock
 	radio
-	say "home Looking for home Wi-Fi"
 	stop
 	ip link set wlan0 up
-	iw dev wlan0 set power_save off
-	wpa_supplicant -B -P /run/wifi-supplicant.pid -i wlan0 -c /run/home.conf
-	udhcpc -i wlan0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/wifi-udhcpc.pid >/dev/null 2>&1
-	setsid "$0" watch >/dev/null 2>&1 </dev/null &
-	echo $! > /run/wifi-watch.pid ;;
+	say "home Disconnected" ;;
+forget)
+	take_lock
+	mkdir -p "$saved"
+	if [ -n "$2" ]; then
+		for f in "$saved"/home*; do
+			[ -e "$f" ] || continue
+			[ "$(field "$f" name)" = "$2" ] && rm -f "$f"
+		done
+		[ -e "$typed" ] && [ "$(field "$typed" name)" = "$2" ] && : > "$saved/no-boot"
+	else
+		rm -f "$saved"/home*
+		: > "$saved/no-boot"
+	fi
+	if [ ! -e /run/wifi-hostapd.pid ] || ! kill -0 "$(cat /run/wifi-hostapd.pid)" 2>/dev/null; then
+		start_home_station
+	fi ;;
 scan)
 	if [ -e /run/wifi-hostapd.pid ] && kill -0 "$(cat /run/wifi-hostapd.pid)" 2>/dev/null; then
 		printf 'ERR Switch to Home mode to scan\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
@@ -172,7 +222,8 @@ scan)
 	radio
 	ip link set wlan0 up
 	printf 'SCANNING\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
-	if out=$(iw dev wlan0 scan 2>/dev/null); then
+	out=$(iw dev wlan0 scan 2>/dev/null) || { sleep 1.5; out=$(iw dev wlan0 scan 2>/dev/null); }
+	if [ -n "$out" ]; then
 		printf '%s\n' "$out" | scan_parse > "$scan_out.new"
 		mv "$scan_out.new" "$scan_out"
 	else
@@ -182,5 +233,5 @@ scan)
 scan-parse)
 	scan_parse ;;
 *)
-	echo "tina-wifi hotspot | home | scan | status" >&2; exit 1 ;;
+	echo "tina-wifi hotspot | home | disconnect | forget [ssid] | scan | status" >&2; exit 1 ;;
 esac

@@ -61,7 +61,11 @@ ok "odd names survive" 'grep -q "ssid=4d792022486f6d6522202435$" "$t/w.conf"'
 ok "scrambled password only" 'grep -qE "^	psk=[0-9a-f]+$" "$t/w.conf" && ! grep -q "w.rd" "$t/w.conf"'
 printf 'name=one\npassword=password1\n' > "$t/wifi/home1"; printf 'name=two\npassword=\n' > "$t/wifi/home2"; wifi home
 ok "every home network is there" '[ "$(grep -c "^network" "$t/w.conf")" = 3 ]'
+ok "home1 has top priority" 'grep -q "priority=10" "$t/w.conf" && grep -q "key_mgmt=WPA-PSK" "$t/w.conf"'
 ok "open network" '[ "$(grep -c "key_mgmt=NONE" "$t/w.conf")" = 1 ]'
+: > "$t/wifi/no-boot"; wifi home
+ok "no-boot suppresses boot wifi.txt" '[ "$(grep -c "^network" "$t/w.conf")" = 2 ] && ! grep -q "4d792022486f6d6522202435" "$t/w.conf"'
+rm -f "$t/wifi/no-boot"
 printf 'name=comma\npassword=password2\n' > "$t/wifi/hotspot"
 ok "hotspot" 'wifi hotspot && grep -q "^ssid2=636f6d6d61$" "$t/w.conf" && grep -qE "^wpa_psk=[0-9a-f]+$" "$t/w.conf" && grep -q "^hw_mode=a$" "$t/w.conf" && ! grep -q password2 "$t/w.conf"'
 cat > "$t/scan.raw" <<'EOF'
