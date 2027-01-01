@@ -12,12 +12,13 @@ modprobe pwm-bcm2835  # the lamp; the app looks for it once /data is there
 e2fsck -p /dev/mmcblk0p4
 mount -o noatime /dev/mmcblk0p4 /data || mount -t tmpfs tmpfs /data
 if [ -s /data/tina/hostname ]; then hostname -F /data/tina/hostname; else hostname -F /etc/hostname; fi
-mkdir -p -m 700 /data/ssh /data/login
+mkdir -p -m 700 /data/ssh /data/login /data/tina/bluetooth
 # Whoever may log in: their public key goes in ssh.pub, beside wifi.txt on the card. It isn't part of the system.
 if [ -s /boot/ssh.pub ] && ! grep -q PRIVATE /boot/ssh.pub; then (umask 077; tr -d '\r' < /boot/ssh.pub > /data/login/authorized_keys); fi
 tina-update after
 
 dropbear -s -R
+tina-bt start &
 i=0
 until [ -e /sys/class/net/eth0 ] || [ $i -ge 50 ]; do i=$((i + 1)); sleep 0.1; done
 ip link set eth0 up

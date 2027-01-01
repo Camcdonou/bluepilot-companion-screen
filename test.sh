@@ -167,4 +167,15 @@ ok "another file of the same size" '! get get dev 2>/dev/null && [ "$(says)" = "
 rm "$tar"; ok "a file that is gone" '! get get dev 2>/dev/null && [ "$(says)" = "failed The download stopped" ]'
 cp "$t/u.tar" "$tar"; notes stable 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$stable"
 ok "the same file as stable" 'get look stable && get get stable && [ "$(says)" = "restarting 0.2.0" ]'
+
+# --- tina-bt: scan parser and bond state ---
+bt_in='Device 6C:4A:85:10:22:99 Ford SYNC
+Device AA:BB:CC:DD:EE:FF AA-BB-CC-DD-EE-FF
+Device 11:22:33:44:55:66 11:22:33:44:55:66
+Device 02:00:4e:e5:9e:b3 BP-4E9B
+Device 02:00:11:22:33:44 BluePilot
+Device 02:00:4E:E5:9E:B3 BP-4E9B'
+bt_out=$(printf '%s\n' "$bt_in" | ./board/overlay/usr/sbin/tina-bt scan-parse)
+ok "tina-bt prioritizes BP-XXXX and drops nameless MACs" '[ "$(printf "%s\n" "$bt_out" | wc -l | tr -d " ")" = "3" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 1p)" = "$(printf "2\t02:00:4E:E5:9E:B3\tBP-4E9B")" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 2p)" = "$(printf "1\t02:00:11:22:33:44\tBluePilot")" ]'
+ok "tina-bt forget clears saved bond" 'printf "name=BP-4E9B\n" > "$t/bond"; mkdir -p "$t/hci0"; BT_STATE="$t/bt-state" BT_BOND="$t/bond" BT_HCI="$t/hci0" ./board/overlay/usr/sbin/tina-bt forget && [ ! -e "$t/bond" ] && [ "$(cat "$t/bt-state")" = "ready Ready" ]'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

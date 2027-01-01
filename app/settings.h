@@ -32,6 +32,11 @@ struct WifiNet {
   bool secured = true;
 };
 
+struct BtDevice {
+  std::string mac, name;
+  int prio = 0;  // 2: BP-XXXX pairing window, 1: BluePilot/comma, 0: other BLE
+};
+
 struct Pi {  // about the computer itself; a dash on the screen for what isn't known
   float hot = 0;              // the processor, in Celsius
   int busy = -1, mhz = 0;     // the processor, all four parts of it together, in %
@@ -53,6 +58,10 @@ struct Pi {  // about the computer itself; a dash on the screen for what isn't k
   std::vector<WifiNet> wifiScan;
   std::string wifiScanState;  // "", "scanning", or error text
   long long wifiScanNews = 0;
+  std::string bt = "off", btSays = "Starting", btAddr;
+  std::vector<BtDevice> btScan;
+  std::string btScanState;    // "", "scanning", or error text
+  long long btScanNews = 0;
 };
 struct Health : Pi {  // and about Tina, for Debug
   float fps = 0, drawMs = 0;
@@ -91,13 +100,15 @@ class Settings {
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
   int wifiAsked = -1;                  // said yes to: 0 hotspot, 1 home
   bool wifiScanAsked = false;          // run tina-wifi scan
+  bool btScanAsked = false;            // run tina-bt scan
+  bool btForgetAsked = false;          // run tina-bt forget
   bool nameChanged = false;            // deviceName changed; apply hostname live
   std::string deviceName = "BluePilot";
   int tankTenths = 138;                // tenths of a gallon for ~mpg (0 = off / EV)
   float tankGallons() const { return tankTenths / 10.0f; }
   static std::string hostSlug(const std::string& name);
   bool asking() const { return question != NOTHING; }  // "are you sure" is up, and takes every tap
-  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; wifiSub = 0; }
+  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; wifiSub = 0; btTargetMac.clear(); btTargetName.clear(); }
   Menu menu;                           // the comma's own settings
   enum Where { AWAY, DEMO, ASKING, NO_MENU, THERE } where = AWAY;  // is the comma there with them
   Link::Pin pinIs = Link::NO_PIN;
@@ -110,7 +121,7 @@ class Settings {
   bool shouldPromptUpdate() const;
   void openUpdateConfirm(bool autoOpened);
   bool closeAfterUpdate = false;       // close settings after dismissing an auto-opened update prompt
-  bool typing() const { return question == PIN || question == KEYBOARD; }  // keep where the fingers go to ourselves
+  bool typing() const { return question == PIN || question == KEYBOARD || question == BT_CODE; }  // keep where the fingers go to ourselves
   std::string pin;                     // the comma's, as typed here; kept beside the settings
   bool pinTyped = false;               // there is a new one to try
   void keepPin(bool keep) const;       // or throw the file away
@@ -131,12 +142,19 @@ class Settings {
   void drawUpdateConfirm(Canvas& c) const;
   bool updateConfirmButton(float x, float y, Box& b) const;
   void tapUpdateConfirm(float x, float y);
-  // setup.cpp: Wi-Fi Hub, Device Hub, and shared QWERTY keyboard
+  // setup.cpp: Wi-Fi Hub, Bluetooth Hub, Device Hub, and shared QWERTY keyboard
   void syncWifi(const Health& hp);
   void readSavedWifi();
   void drawWifiHub(Canvas& c) const;
   bool wifiHubButton(float x, float y, Box& b) const;
   void tapWifiHub(float x, float y);
+  void syncBt(const Health& hp);
+  void drawBtHub(Canvas& c) const;
+  bool btHubButton(float x, float y, Box& b) const;
+  void tapBtHub(float x, float y);
+  void drawBtCode(Canvas& c) const;
+  bool btCodeButton(float x, float y, Box& b) const;
+  void tapBtCode(float x, float y);
   void drawDeviceHub(Canvas& c) const;
   bool deviceHubButton(float x, float y, Box& b) const;
   void tapDeviceHub(float x, float y);
@@ -173,7 +191,7 @@ class Settings {
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
   int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD } question = NOTHING;
+  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
   enum KeyTarget { KEY_NAME, KEY_WIFI_PASS, KEY_SPOT_NAME, KEY_SPOT_PASS };
   const char* truck = "";   // what a tap on the truck link says
   Update update;
@@ -188,6 +206,11 @@ class Settings {
   long long wifiScanNews = -1;
   std::string savedHome, savedSpot, savedSpotPass, joiningSsid;
   int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 1 hotspot editor
+  std::string btState = "off", btSays = "Starting", btAddr, btScanState;
+  std::vector<BtDevice> btScan;
+  long long btScanNews = -1;
+  int btPage = 0;
+  std::string btTargetMac, btTargetName;
   int keyTarget = KEY_NAME, keyLayer = 0, keyMin = 1, keyMax = 32;  // keyLayer: 0 lower, 1 upper, 2 nums, 3 syms
   std::string keyTitle, keyAction;
   Question keyReturn = NOTHING;

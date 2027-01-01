@@ -93,6 +93,29 @@ class Watcher {
           }
         }
       }
+      const std::string b = firstLine("/run/bt-status");
+      if (const size_t gap = b.find(' '); gap != std::string::npos) { h.bt = b.substr(0, gap); h.btSays = b.substr(gap + 1); } else { h.bt = Pi().bt; h.btSays = Pi().btSays; }
+      h.btAddr = firstLine("/run/bt-addr");
+      if (struct stat s; !stat("/run/bt-scan", &s)) {
+        const long long mt = s.st_mtim.tv_sec * 1000000000LL + s.st_mtim.tv_nsec;
+        if (mt != h.btScanNews) {
+          h.btScanNews = mt;
+          h.btScan.clear(); h.btScanState.clear();
+          if (FILE* f = fopen("/run/bt-scan", "r")) {
+            char line[256];
+            while (fgets(line, sizeof line, f)) {
+              std::string r = line;
+              while (!r.empty() && (r.back() == '\n' || r.back() == '\r')) r.pop_back();
+              if (r == "SCANNING") { h.btScanState = "scanning"; break; }
+              if (r.size() > 4 && !r.compare(0, 4, "ERR ")) { h.btScanState = r.substr(4); break; }
+              const size_t t1 = r.find('\t'), t2 = t1 == std::string::npos ? t1 : r.find('\t', t1 + 1);
+              if (t2 != std::string::npos && t2 + 1 < r.size())
+                h.btScan.push_back({r.substr(t1 + 1, t2 - t1 - 1), r.substr(t2 + 1), atoi(r.c_str())});
+            }
+            fclose(f);
+          }
+        }
+      }
       if (struct stat u; !stat("/run/update", &u)) { h.updateNews = u.st_mtim.tv_sec * 1000000000LL + u.st_mtim.tv_nsec; h.update = firstLine("/run/update"); }
       if (const int p = powerState(); p != h.power) { h.power = p; printf("power 0x%x\n", (unsigned)p); }
       h.address = addressOf("wlan0");
@@ -193,6 +216,8 @@ int main() {
     }
     if (settings.wifiAsked >= 0) { const bool home = settings.wifiAsked == 1; settings.wifiAsked = -1; run("tina-wifi", home ? "home" : "hotspot"); }
     if (settings.wifiScanAsked) { settings.wifiScanAsked = false; run("tina-wifi", "scan"); }
+    if (settings.btScanAsked) { settings.btScanAsked = false; run("tina-bt", "scan"); }
+    if (settings.btForgetAsked) { settings.btForgetAsked = false; run("tina-bt", "forget"); }
     if (settings.nameChanged) {
       settings.nameChanged = false;
       const std::string slug = Settings::hostSlug(settings.deviceName);

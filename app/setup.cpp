@@ -80,6 +80,17 @@ void Settings::syncWifi(const Health& hp) {
   }
 }
 
+void Settings::syncBt(const Health& hp) {
+  btState = hp.bt;
+  btSays = hp.btSays;
+  btAddr = hp.btAddr;
+  if (hp.btScanNews != btScanNews) {
+    btScanNews = hp.btScanNews;
+    btScan = hp.btScan;
+    btScanState = hp.btScanState;
+  }
+}
+
 // ===== Wi-Fi Hub =====
 static const Box WF_SPOT{972, 14, 162, 54, 12}, WF_HOME{1142, 14, 162, 54, 12};
 static const Box WF_SCAN{602, 252, 186, 52, 12}, WF_EDIT{796, 252, 224, 52, 12};
@@ -246,6 +257,184 @@ void Settings::tapWifiHub(float x, float y) {
       return;
     }
   }
+}
+
+// ===== Bluetooth Hub =====
+static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_FORGET{1270, 126, 168, 64, 12};
+
+void Settings::drawBtHub(Canvas& c) const {
+  c.box(584, 4, 888, 312, 18, PANEL);
+  c.text(604, 29, "Bluetooth", 24, WHITE, true, LEFT);
+  std::string sub = btState == "paired" ? ("Paired  \u00b7  " + btSays)
+                  : btState == "ready"  ? "Ready  \u00b7  Native BluePilot 8 BLE"
+                  : ("Off  \u00b7  " + btSays);
+  fit(c, 604, 56, sub, 17, 500, btState == "paired" ? GREEN : SOFT, false, LEFT, 0.65f);
+  if (!btAddr.empty()) c.text(1308, 41, btAddr.c_str(), 15, FAINT, false, RIGHT);
+  c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
+  c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
+
+  if (btState == "paired") {
+    c.box(602, 84, 856, 156, 14, CARD);
+    fit(c, 624, 122, "Paired: " + btSays, 28, 620, GREEN, true, LEFT, 0.7f);
+    c.text(624, 160, "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
+    c.text(624, 194, "Both your comma and screen can stay on normal Wi-Fi.", 18, FAINT, false, LEFT);
+    c.box(BT_FORGET.x, BT_FORGET.y, BT_FORGET.w, BT_FORGET.h, BT_FORGET.r, KEY);
+    c.text(BT_FORGET.x + BT_FORGET.w / 2, BT_FORGET.y + BT_FORGET.h / 2, "Forget", 22, AMBER);
+  } else if (btState == "off") {
+    c.box(602, 84, 856, 156, 14, CARD);
+    fit(c, 1030, 144, btSays == "Starting" ? "Starting Bluetooth\u2026" : btSays, 26, 800, AMBER, true, MIDDLE, 0.7f);
+    c.text(1030, 184, "Onboard Pi 4 Bluetooth initializes in the background.", 18, SOFT, false);
+  } else if (btScanState == "scanning") {
+    c.box(602, 84, 856, 156, 14, CARD);
+    c.text(1030, 144, "Scanning for BluePilot commas\u2026", 26, TEAL);
+    c.text(1030, 184, "On your comma: Settings \u203a Companion \u203a Pair", 18, SOFT, false);
+  } else if (btScan.empty()) {
+    c.box(602, 84, 856, 156, 14, CARD);
+    const std::string msg = !btScanState.empty() ? btScanState : "No commas found yet";
+    fit(c, 1030, 144, msg, 24, 800, !btScanState.empty() ? AMBER : WHITE, true, MIDDLE, 0.7f);
+    c.text(1030, 184, "Open Companion \u203a Pair on your comma, then tap Scan.", 18, SOFT, false);
+  } else {
+    const int pages = std::max(1, ((int)btScan.size() + 5) / 6);
+    const int page = std::clamp(btPage, 0, pages - 1);
+    const int start = page * 6;
+    for (int k = 0; k < 6 && start + k < (int)btScan.size(); k++) {
+      const BtDevice& d = btScan[(size_t)(start + k)];
+      const Box b = netBox(k);
+      const bool pairable = d.prio >= 2;
+      c.box(b.x, b.y, b.w, b.h, b.r, pairable ? Rgb{22, 52, 48} : CARD, 1, pairable ? 2 : 0, TEAL);
+      fit(c, b.x + 14, b.y + 25, d.name, 20, b.w - 44, WHITE, true, LEFT, 0.65f);
+      c.dot(b.x + b.w - 18, b.y + 25, 6, pairable ? TEAL : d.prio == 1 ? GREEN : FAINT);
+      const std::string meta = pairable ? "BluePilot \u00b7 Tap for code"
+                             : d.prio == 1 ? ("BluePilot \u00b7 " + d.mac)
+                             : d.mac;
+      fit(c, b.x + 14, b.y + 53, meta, 15, b.w - 28, pairable ? TEAL : SOFT, false, LEFT, 0.7f);
+    }
+    if (pages > 1) {
+      char pg[32]; snprintf(pg, sizeof pg, "Page %d of %d", page + 1, pages);
+      c.text(1110, 278, pg, 17, SOFT, false);
+      c.box(WF_PREV.x, WF_PREV.y, WF_PREV.w, WF_PREV.h, WF_PREV.r, page > 0 ? KEY : Rgb{28, 34, 42});
+      c.text(WF_PREV.x + WF_PREV.w / 2, WF_PREV.y + WF_PREV.h / 2, "Prev", 20, page > 0 ? WHITE : FAINT);
+      c.box(WF_NEXT.x, WF_NEXT.y, WF_NEXT.w, WF_NEXT.h, WF_NEXT.r, page + 1 < pages ? KEY : Rgb{28, 34, 42});
+      c.text(WF_NEXT.x + WF_NEXT.w / 2, WF_NEXT.y + WF_NEXT.h / 2, "Next", 20, page + 1 < pages ? WHITE : FAINT);
+    }
+  }
+
+  if (btState == "paired") {
+    c.text(604, 278, "Tap Forget above to pair with a different comma.", 17, SOFT, false, LEFT);
+  } else {
+    const bool canScan = btState != "off" && btScanState != "scanning";
+    c.box(BT_SCAN.x, BT_SCAN.y, BT_SCAN.w, BT_SCAN.h, BT_SCAN.r, canScan ? TEAL : KEY);
+    c.text(BT_SCAN.x + BT_SCAN.w / 2, BT_SCAN.y + BT_SCAN.h / 2, btScanState == "scanning" ? "Scanning\u2026" : "Scan", 22, canScan ? BLACK : FAINT);
+    if (btScan.size() <= 6)
+      c.text(808, 278, "Comma: Settings \u203a Companion \u203a Pair", 17, SOFT, false, LEFT);
+  }
+}
+
+bool Settings::btHubButton(float x, float y, Box& b) const {
+  if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
+  if (btState == "paired") {
+    if (in(BT_FORGET, x, y)) { b = BT_FORGET; return true; }
+    return false;
+  }
+  if (in(BT_SCAN, x, y)) { b = BT_SCAN; return btState != "off" && btScanState != "scanning"; }
+  if (btState == "ready" && !btScan.empty() && btScanState != "scanning") {
+    const int pages = std::max(1, ((int)btScan.size() + 5) / 6);
+    const int page = std::clamp(btPage, 0, pages - 1);
+    const int start = page * 6;
+    for (int k = 0; k < 6 && start + k < (int)btScan.size(); k++) if (in(netBox(k), x, y)) { b = netBox(k); return true; }
+    if (pages > 1 && page > 0 && in(WF_PREV, x, y)) { b = WF_PREV; return true; }
+    if (pages > 1 && page + 1 < pages && in(WF_NEXT, x, y)) { b = WF_NEXT; return true; }
+  }
+  return false;
+}
+
+void Settings::tapBtHub(float x, float y) {
+  if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
+  if (btState == "paired") {
+    if (in(BT_FORGET, x, y)) {
+      btForgetAsked = true;
+      btState = "ready";
+      btSays = "Ready";
+      note = "Forgot paired comma";
+    }
+    return;
+  }
+  if (in(BT_SCAN, x, y)) {
+    if (btState == "off") { note = "Bluetooth radio isn't ready yet"; return; }
+    if (btScanState != "scanning") { btScanAsked = true; btScanState = "scanning"; btPage = 0; }
+    return;
+  }
+  if (btState == "ready" && !btScan.empty() && btScanState != "scanning") {
+    const int pages = std::max(1, ((int)btScan.size() + 5) / 6);
+    const int page = std::clamp(btPage, 0, pages - 1);
+    if (pages > 1 && page > 0 && in(WF_PREV, x, y)) { btPage = page - 1; return; }
+    if (pages > 1 && page + 1 < pages && in(WF_NEXT, x, y)) { btPage = page + 1; return; }
+    const int start = page * 6;
+    for (int k = 0; k < 6 && start + k < (int)btScan.size(); k++) {
+      if (!in(netBox(k), x, y)) continue;
+      const BtDevice& d = btScan[(size_t)(start + k)];
+      if (d.prio >= 1) {
+        btTargetMac = d.mac;
+        btTargetName = d.name;
+        typed.clear();
+        question = BT_CODE;
+      } else {
+        note = "Open Companion \u203a Pair on your comma to see BP-XXXX";
+      }
+      return;
+    }
+  }
+}
+
+// ===== 6-Digit BluePilot Pairing Code Pad =====
+static Box btPadKey(int k) { return k == 12 ? Box{1324, 14, 140, 70, 12} : Box{592 + k % 6 * 146.0f, 94 + k / 6 * 110.0f, 138, 102, 14}; }
+static int btPadAt(float x, float y) {
+  for (int k = 0; k < 13; k++) if (in(btPadKey(k), x, y)) return k;
+  return -1;
+}
+
+void Settings::drawBtCode(Canvas& c) const {
+  c.box(584, 4, 888, 312, 18, PANEL);
+  fit(c, 604, 34, "Pair " + btTargetName, 24, 270, WHITE, true, LEFT, 0.7f);
+  c.text(604, 66, "6-digit code on comma", 17, SOFT, false, LEFT);
+  for (int i = 0; i < 6; i++) {
+    const float bx = 890 + i * 68.0f;
+    const bool active = i == (int)typed.size();
+    c.box(bx, 18, 56, 62, 10, FIELD, 1, active ? 2 : 1, active ? TEAL : Rgb{60, 72, 86});
+    if (i < (int)typed.size()) {
+      const char ch[2] = {typed[(size_t)i], 0};
+      c.text(bx + 28, 49, ch, 36, WHITE);
+    }
+  }
+  static const char* const names[13] = {"1", "2", "3", "4", "5", "Back", "6", "7", "8", "9", "0", "Pair", "Cancel"};
+  const bool ready = typed.size() == 6;
+  for (int k = 0; k < 13; k++) {
+    const Box b = btPadKey(k);
+    const bool go = k == 11;
+    c.box(b.x, b.y, b.w, b.h, b.r, go && ready ? TEAL : KEY);
+    c.text(b.x + b.w / 2, b.y + b.h / 2, names[k], names[k][1] ? 25 : 42, go ? (ready ? BLACK : FAINT) : WHITE);
+  }
+}
+
+bool Settings::btCodeButton(float x, float y, Box& b) const {
+  const int k = btPadAt(x, y);
+  if (k < 0) return false;
+  b = btPadKey(k);
+  return k != 11 || typed.size() == 6;
+}
+
+void Settings::tapBtCode(float x, float y) {
+  const int k = btPadAt(x, y);
+  if (k == 12) { typed.clear(); question = BLUETOOTH; return; }
+  if (k == 5) { if (!typed.empty()) typed.pop_back(); return; }
+  if (k == 11) {
+    if (typed.size() < 6) { note = "Enter all 6 digits from your comma"; return; }
+    typed.clear();
+    question = BLUETOOTH;
+    tell("Bluetooth radio ready \u2014 live BP8 pairing lands in Phase 2");
+    return;
+  }
+  if (k >= 0 && typed.size() < 6) typed += (char)(k < 5 ? '1' + k : k == 10 ? '0' : '0' + k);
 }
 
 // ===== Device Hub =====
