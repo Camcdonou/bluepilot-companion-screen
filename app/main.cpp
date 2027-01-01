@@ -217,7 +217,12 @@ int main() {
     if (settings.wifiAsked >= 0) { const bool home = settings.wifiAsked == 1; settings.wifiAsked = -1; run("tina-wifi", home ? "home" : "hotspot"); }
     if (settings.wifiScanAsked) { settings.wifiScanAsked = false; run("tina-wifi", "scan"); }
     if (settings.btScanAsked) { settings.btScanAsked = false; run("tina-bt", "scan"); }
-    if (settings.btForgetAsked) { settings.btForgetAsked = false; run("tina-bt", "forget"); }
+    if (settings.btPairAsked) {
+      settings.btPairAsked = false;
+      link.pairBle(settings.btPairMac, settings.btPairName, settings.btPairCode, settings.deviceName);
+      settings.btPairCode.clear();
+    }
+    if (settings.btForgetAsked) { settings.btForgetAsked = false; link.forgetBle(); run("tina-bt", "forget"); }
     if (settings.nameChanged) {
       settings.nameChanged = false;
       const std::string slug = Settings::hostSlug(settings.deviceName);
@@ -260,6 +265,11 @@ int main() {
     history.step(drive);
     watcher.copyTo(health);
     health.comma = link.address();
+    if (const BpBle::PairStatus ps = link.blePairStatus(); ps.seq != health.btPairSeq) {
+      health.btPairSeq = ps.seq;
+      health.btPairState = ps.state;
+      health.btPairMsg = ps.message;
+    }
     panel.draw(canvas, dt, health);
     const double took = now() - at;
     busy += took; most = std::max(most, took); count++; pictures++;

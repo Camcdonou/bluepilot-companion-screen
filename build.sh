@@ -16,6 +16,11 @@ linux '
 		echo "$def_stamp" > $HOME/out/.defconfig-stamp
 	fi
 	hello_stamp=$(sha256sum $HOME/tina-pi/package/tina-hello/tina-hello.mk $HOME/tina-pi/package/tina-hello/src/* | sha256sum | cut -c 1-64)
+	app_mk_stamp=$(sha256sum $HOME/tina-pi/package/tina-app/tina-app.mk | sha256sum | cut -c 1-64)
+	if [ -d $HOME/out/per-package/tina-app ] && [ "$(cat $HOME/out/.app-mk-stamp 2>/dev/null)" != "$app_mk_stamp" ]; then
+		(cd $HOME/out && make tina-app-dirclean >/dev/null 2>&1 || true)
+	fi
+	echo "$app_mk_stamp" > $HOME/out/.app-mk-stamp
 	rebuild="tina-app-rebuild"
 	if [ ! -d $HOME/out/build/tina-hello-1 ] || [ "$(cat $HOME/out/.hello-stamp 2>/dev/null)" != "$hello_stamp" ]; then
 		rebuild="tina-hello-rebuild $rebuild"

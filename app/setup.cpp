@@ -89,6 +89,13 @@ void Settings::syncBt(const Health& hp) {
     btScan = hp.btScan;
     btScanState = hp.btScanState;
   }
+  if (hp.btPairSeq != btPairSeq) {
+    btPairSeq = hp.btPairSeq;
+    btPairState = hp.btPairState;
+    btPairMsg = hp.btPairMsg;
+    if ((btPairState == BpBle::PAIR_OK || btPairState == BpBle::PAIR_FAIL) && !btPairMsg.empty())
+      tell(btPairMsg);
+  }
 }
 
 // ===== Wi-Fi Hub =====
@@ -273,7 +280,11 @@ void Settings::drawBtHub(Canvas& c) const {
   c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
   c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
 
-  if (btState == "paired") {
+  if (btPairState == BpBle::PAIR_WORKING) {
+    c.box(602, 84, 856, 156, 14, CARD);
+    fit(c, 1030, 144, btPairMsg.empty() ? "Pairing\u2026" : btPairMsg, 26, 800, TEAL, true, MIDDLE, 0.7f);
+    c.text(1030, 184, "Exchanging SPAKE2 key with BluePilot over BLE.", 18, SOFT, false);
+  } else if (btState == "paired") {
     c.box(602, 84, 856, 156, 14, CARD);
     fit(c, 624, 122, "Paired: " + btSays, 28, 620, GREEN, true, LEFT, 0.7f);
     c.text(624, 160, "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
@@ -319,7 +330,9 @@ void Settings::drawBtHub(Canvas& c) const {
     }
   }
 
-  if (btState == "paired") {
+  if (btPairState == BpBle::PAIR_WORKING) {
+    c.text(604, 278, "Keep the Pair screen open on your comma until this finishes.", 17, SOFT, false, LEFT);
+  } else if (btState == "paired") {
     c.text(604, 278, "Tap Forget above to pair with a different comma.", 17, SOFT, false, LEFT);
   } else {
     const bool canScan = btState != "off" && btScanState != "scanning";
@@ -332,6 +345,7 @@ void Settings::drawBtHub(Canvas& c) const {
 
 bool Settings::btHubButton(float x, float y, Box& b) const {
   if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
+  if (btPairState == BpBle::PAIR_WORKING) return false;
   if (btState == "paired") {
     if (in(BT_FORGET, x, y)) { b = BT_FORGET; return true; }
     return false;
@@ -350,6 +364,7 @@ bool Settings::btHubButton(float x, float y, Box& b) const {
 
 void Settings::tapBtHub(float x, float y) {
   if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
+  if (btPairState == BpBle::PAIR_WORKING) return;
   if (btState == "paired") {
     if (in(BT_FORGET, x, y)) {
       btForgetAsked = true;
@@ -429,9 +444,14 @@ void Settings::tapBtCode(float x, float y) {
   if (k == 5) { if (!typed.empty()) typed.pop_back(); return; }
   if (k == 11) {
     if (typed.size() < 6) { note = "Enter all 6 digits from your comma"; return; }
+    btPairMac = btTargetMac;
+    btPairName = btTargetName;
+    btPairCode = typed;
+    btPairAsked = true;
+    btPairState = BpBle::PAIR_WORKING;
+    btPairMsg = "Pairing with " + btTargetName + "\u2026";
     typed.clear();
     question = BLUETOOTH;
-    tell("Bluetooth radio ready \u2014 live BP8 pairing lands in Phase 2");
     return;
   }
   if (k >= 0 && typed.size() < 6) typed += (char)(k < 5 ? '1' + k : k == 10 ? '0' : '0' + k);

@@ -341,11 +341,15 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
     updateTile(c);
     tile(c, cellBox(3), "Device", deviceName.c_str(), WHITE);
     static const struct { const char* says; Rgb colour; } pins[] = {{"Tap to enter", WHITE}, {"Saved", WHITE}, {"Correct", GREEN}, {"Wrong", RED}, {"Try in a minute", AMBER}, {"Off on comma", FAINT}};
-    tile(c, cellBox(4), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour); const bool heard = d.answers && !hp.comma.empty();
+    tile(c, cellBox(4), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour);
+    const bool heard = d.answers && !hp.comma.empty();
+    const bool bleParked = !d.answers && hp.comma.rfind("BLE", 0) == 0;
     truck = d.mode == Drive::DEMO ? "The demo is playing: turn it off to see the vehicle" : d.mode == Drive::LIVE ? "The comma is sending live vehicle data"
-          : heard ? "A-ICBM isn't running: is the vehicle on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: for a drive, switch Wi-Fi to Hotspot" : "Waiting for the comma to join this hotspot";
+          : bleParked ? "Connected to BluePilot over Bluetooth (ignition off)"
+          : heard ? "A-ICBM isn't running: is the vehicle on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: pair over Bluetooth or switch Wi-Fi to Hotspot" : "Waiting for the comma to connect";
     if (d.mode == Drive::DEMO) tile(c, cellBox(5), "Comma link", "Demo", AMBER);
     else if (d.mode == Drive::LIVE) tile(c, cellBox(5), "Comma link", "Connected", GREEN);
+    else if (bleParked) tile(c, cellBox(5), "Comma link", "Parked", TEAL);
     else tile(c, cellBox(5), "Comma link", heard ? "Comma only" : "No comma", heard ? AMBER : FAINT);
 
     tile(c, cellBox(6), at("flip").name, shown(at("flip")), WHITE, false, 2, get("flip"));

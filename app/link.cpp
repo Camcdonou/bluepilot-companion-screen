@@ -18,15 +18,30 @@ static const size_t MOST = 512 * 1024;  // an answer is about 6 KB
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
+float Link::wifiSilence() const { std::lock_guard<std::mutex> l(m); return (float)std::min(1e6, now() - answered); }
+
 bool Link::take(Json& out) {
-  std::lock_guard<std::mutex> l(m);
-  if (!fresh) return false;
-  out = std::move(newest);
-  fresh = false;
-  return true;
+  {
+    std::lock_guard<std::mutex> l(m);
+    if (fresh) {
+      out = std::move(newest);
+      fresh = false;
+      return true;
+    }
+  }
+  return !wifiAlive() && ble.takeState(out);
 }
-float Link::silence() const { std::lock_guard<std::mutex> l(m); return (float)std::min(1e6, now() - answered); }
-std::string Link::address() const { std::lock_guard<std::mutex> l(m); return ip; }
+float Link::silence() const { return std::min(wifiSilence(), ble.silence()); }
+std::string Link::address() const {
+  if (wifiAlive()) { std::lock_guard<std::mutex> l(m); return ip; }
+  if (ble.connected()) return ble.label();
+  std::lock_guard<std::mutex> l(m);
+  return ip;
+}
+Link::Pin Link::pin() const {
+  if (!wifiAlive() && ble.connected()) return RIGHT;
+  return pinIs;
+}
 
 void Link::tryPin(const std::string& digits) {
   std::lock_guard<std::mutex> l(m);
@@ -35,26 +50,49 @@ void Link::tryPin(const std::string& digits) {
 }
 
 void Link::send(To to, int id, const std::string& fields, const std::string& digits) {
+  if (to == SETTINGS && !wifiAlive() && ble.connected()) {
+    ble.sendSetting(id, fields);
+    return;
+  }
   std::lock_guard<std::mutex> l(m);
   letter[to] = {id, fields, digits, now()};
 }
 bool Link::reply(To to, Reply& out) {
-  std::lock_guard<std::mutex> l(m);
-  if (!said[to].id) return false;
-  out = std::move(said[to]); said[to] = {};
-  return true;
+  {
+    std::lock_guard<std::mutex> l(m);
+    if (said[to].id) {
+      out = std::move(said[to]); said[to] = {};
+      return true;
+    }
+  }
+  if (to == SETTINGS) {
+    BpBle::WriteReply br;
+    if (ble.takeSettingReply(br)) {
+      out = {br.id, br.code, std::move(br.body)};
+      return true;
+    }
+  }
+  return false;
 }
 bool Link::takeMenu(Json& out) {
-  std::lock_guard<std::mutex> l(m);
-  if (!menu.known()) return false;
-  out = std::move(menu); menu = {};
-  return true;
+  {
+    std::lock_guard<std::mutex> l(m);
+    if (menu.known()) {
+      out = std::move(menu); menu = {};
+      return true;
+    }
+  }
+  return !wifiAlive() && ble.takeMenu(out);
 }
 bool Link::takeValues(Json& out) {
-  std::lock_guard<std::mutex> l(m);
-  if (!values.known()) return false;
-  out = std::move(values); values = {};
-  return true;
+  {
+    std::lock_guard<std::mutex> l(m);
+    if (values.known()) {
+      out = std::move(values); values = {};
+      return true;
+    }
+  }
+  return !wifiAlive() && ble.takeValues(out);
 }
 
 static std::string get(const std::string& ip, const char* path) { return std::string("GET ") + path + " HTTP/1.0\r\nHost: " + ip + "\r\n\r\n"; }
@@ -166,7 +204,7 @@ void Link::loop() {
       Json b;
       if (!Json::parse(std::string(t, (size_t)len), b) || b["type"].text != "beacon") continue;
       const float where = b["http_port"].value(0);
-      if (where < 1 || where > 65535 || getenv("COMMA") || (port && silence() < GONE) || now() - found < 1.5) continue;  // the one we have still answers
+      if (where < 1 || where > 65535 || getenv("COMMA") || (port && wifiSilence() < GONE) || now() - found < 1.5) continue;  // the one we have still answers
       char a[INET_ADDRSTRLEN];
       if (!inet_ntop(AF_INET, &from.sin_addr, a, sizeof a)) continue;
       found = now(); port = (int)where; next = 0; nextSettings = 0; menuVer.clear();

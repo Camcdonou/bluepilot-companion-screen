@@ -69,6 +69,8 @@ struct Health : Pi {  // and about Tina, for Debug
   std::string comma;  // its address
   Link::Pin pin = Link::NO_PIN;  // what it said about the PIN
   std::string version = "desk build";
+  int btPairState = 0, btPairSeq = 0;  // BpBle::PairState
+  std::string btPairMsg;
 };
 
 const char* pinProblem(Link::Pin pin);  // why the comma would take nothing now, or nullptr
@@ -102,6 +104,8 @@ class Settings {
   bool wifiScanAsked = false;          // run tina-wifi scan
   bool btScanAsked = false;            // run tina-bt scan
   bool btForgetAsked = false;          // run tina-bt forget
+  bool btPairAsked = false;            // pair native BP8 BLE with 6-digit code
+  std::string btPairMac, btPairName, btPairCode;
   bool nameChanged = false;            // deviceName changed; apply hostname live
   std::string deviceName = "BluePilot";
   int tankTenths = 138;                // tenths of a gallon for ~mpg (0 = off / EV)
@@ -210,6 +214,8 @@ class Settings {
   std::vector<BtDevice> btScan;
   long long btScanNews = -1;
   int btPage = 0;
+  int btPairState = 0, btPairSeq = 0;
+  std::string btPairMsg;
   std::string btTargetMac, btTargetName;
   int keyTarget = KEY_NAME, keyLayer = 0, keyMin = 1, keyMax = 32;  // keyLayer: 0 lower, 1 upper, 2 nums, 3 syms
   std::string keyTitle, keyAction;

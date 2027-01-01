@@ -6,6 +6,7 @@
 #include <string>
 #include <thread>
 
+#include "bp_ble.h"
 #include "json.h"
 
 class Link {
@@ -17,16 +18,24 @@ class Link {
   std::string address() const;     // "" until it is found
   enum Pin { NO_PIN, WAITING, RIGHT, WRONG, LOCKED, NOT_WANTED };  // waiting: for the comma to be there; not wanted: it has no PIN of its own
   void tryPin(const std::string& digits);  // once, as soon as the comma is there: it locks after a few wrong ones
-  Pin pin() const { return pinIs; }
+  Pin pin() const;
   enum To { CONTROL, ROAD, SETTINGS, PLACES };   // what the keys ask of A-ICBM, right away or as one of the settings, or what the menu changes
   void send(To to, int id, const std::string& fields, const std::string& digits);  // once; a newer one replaces one that is still waiting
   struct Reply { int id = 0, code = 0; Json body; };  // code 0: no answer
   bool reply(To to, Reply& out);
-  void watch(bool close) { every = close ? 2 : 10; }   // how often to ask for the comma's settings, in seconds
+  void watch(bool close) { every = close ? 2 : 10; ble.watch(every); }   // how often to ask for the comma's settings, in seconds
   bool takeMenu(Json& out);                // the list of them, when it is new
   bool takeValues(Json& out);              // and what they are
-  bool hasMenu() const { return !noMenu; } // false: this comma said it has none
+  bool hasMenu() const { return !noMenu || ble.connected(); } // false: this comma said it has none
+  // Native BluePilot 8 BLE pairing & status
+  void pairBle(const std::string& mac, const std::string& name, const std::string& digits, const std::string& deviceName) {
+    ble.pair(mac, name, digits, deviceName);
+  }
+  void forgetBle() { ble.forget(); }
+  BpBle::PairStatus blePairStatus() const { return ble.pairStatus(); }
  private:
+  float wifiSilence() const;
+  bool wifiAlive() const { return wifiSilence() < 3.0f; }
   void loop();
   static int ask(const std::string& ip, int port, const std::string& request, std::string& body, double most = 1.2);  // what it answered with, 200 is good; 0: nothing
   void post(To to, const std::string& where, int port);
@@ -47,5 +56,6 @@ class Link {
   double answered = -1e9;
   std::string ip;
   std::atomic<bool> quit{false};
+  BpBle ble;
   std::thread side;  // last: it uses everything above
 };
