@@ -124,16 +124,18 @@ void Panel::talk(Link& link, float dt) {
   if (link.takeMenu(j)) { if (!settings.asking()) settings.forget(); m.read(j); }
   if (link.takeValues(j)) m.hear(j);
   if (link.reply(Link::SETTINGS, r)) m.answered(r.id, r.code, r.body);
-  const bool there = link.silence() < 3;
+  const bool there = link.settingsOnline();
   if (!there && m.known()) m.lost();
   if (const int id = m.due(fields)) { printf("sets %s\n", fields.c_str()); link.send(Link::SETTINGS, id, fields, settings.pin); }
   settings.where = !there ? Settings::AWAY : m.known() ? Settings::THERE : link.hasMenu() ? Settings::ASKING : Settings::NO_MENU;
   if (!m.note.empty()) { told(m.note, 4); m.note.clear(); }
+  if (settings.note) { told(settings.note, 3); settings.note = nullptr; }
 }
 
 const char* Panel::cannot(int key) const {
   if (drive.mode == Drive::DEMO) return nullptr;
   if (drive.mode != Drive::LIVE) return "These wake up when the comma is there";
+  if (drive.nativeOnly) return "A-ICBM keys need the optional comma add-on";
   if (!drive.sunny) return "sunnypilot is turned off";
   if (const char* why = pinProblem(pin)) return why;
   if (drive.off) return "A-ICBM is turned off";

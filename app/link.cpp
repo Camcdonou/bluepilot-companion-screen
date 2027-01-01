@@ -12,8 +12,6 @@
 #include <cstdlib>
 #include <cstring>
 
-static const int BEACON_PORT = 48511;   // companion_server.py says where it is once a second
-static const float GONE = 3;            // silent this long: listen to another one
 static const size_t MOST = 512 * 1024;  // an answer is about 6 KB
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -26,33 +24,44 @@ bool Link::take(Json& out) {
     if (fresh) {
       out = std::move(newest);
       fresh = false;
+      ble.pauseLive(true);
       return true;
     }
   }
-  return !wifiAlive() && ble.takeState(out);
+  if (!wifiAlive()) {
+    if (rfcomm.take(out)) { ble.pauseLive(true); return true; }
+    const bool rfOn = rfcomm.alive();
+    ble.pauseLive(rfOn);
+    if (!rfOn && ble.takeState(out)) return true;
+  }
+  return false;
 }
-float Link::silence() const { return std::min(wifiSilence(), ble.silence()); }
+float Link::silence() const { return std::min({wifiSilence(), rfcomm.silence(), ble.silence()}); }
 std::string Link::address() const {
   if (wifiAlive()) { std::lock_guard<std::mutex> l(m); return ip; }
+  if (rfcomm.alive()) return rfcomm.label();
   if (ble.connected()) return ble.label();
   std::lock_guard<std::mutex> l(m);
   return ip;
 }
 Link::Pin Link::pin() const {
-  if (!wifiAlive() && ble.connected()) return RIGHT;
-  return pinIs;
+  if (wifiAlive()) return pinIs;
+  if (rfcomm.alive()) return (Pin)rfcomm.pin();
+  if (ble.connected()) return RIGHT;
+  return (Pin)rfcomm.pin();
 }
 
 void Link::tryPin(const std::string& digits) {
+  rfcomm.tryPin(digits);
   std::lock_guard<std::mutex> l(m);
   pinToTry = digits;
   pinIs = digits.empty() ? NO_PIN : WAITING;
 }
 
 void Link::send(To to, int id, const std::string& fields, const std::string& digits) {
-  if (to == SETTINGS && !wifiAlive() && ble.connected()) {
-    ble.sendSetting(id, fields);
-    return;
+  if (!wifiAlive()) {
+    if (rfcomm.alive()) { rfcomm.send((BpRfcomm::To)to, id, fields, digits); return; }
+    if (to == SETTINGS && ble.connected()) { ble.sendSetting(id, fields); return; }
   }
   std::lock_guard<std::mutex> l(m);
   letter[to] = {id, fields, digits, now()};
@@ -64,6 +73,11 @@ bool Link::reply(To to, Reply& out) {
       out = std::move(said[to]); said[to] = {};
       return true;
     }
+  }
+  BpRfcomm::Reply rr;
+  if (rfcomm.reply((BpRfcomm::To)to, rr)) {
+    out = {rr.id, rr.code, std::move(rr.body)};
+    return true;
   }
   if (to == SETTINGS) {
     BpBle::WriteReply br;
@@ -82,7 +96,11 @@ bool Link::takeMenu(Json& out) {
       return true;
     }
   }
-  return !wifiAlive() && ble.takeMenu(out);
+  if (!wifiAlive()) {
+    if (rfcomm.takeMenu(out)) return true;
+    if (!rfcomm.alive() && ble.takeMenu(out)) return true;
+  }
+  return false;
 }
 bool Link::takeValues(Json& out) {
   {
@@ -92,7 +110,11 @@ bool Link::takeValues(Json& out) {
       return true;
     }
   }
-  return !wifiAlive() && ble.takeValues(out);
+  if (!wifiAlive()) {
+    if (rfcomm.takeValues(out)) return true;
+    if (!rfcomm.alive() && ble.takeValues(out)) return true;
+  }
+  return false;
 }
 
 static std::string get(const std::string& ip, const char* path) { return std::string("GET ") + path + " HTTP/1.0\r\nHost: " + ip + "\r\n\r\n"; }
@@ -178,41 +200,22 @@ int Link::ask(const std::string& ip, int port, const std::string& q, std::string
 }
 
 void Link::loop() {
-  const int s = socket(AF_INET, SOCK_DGRAM, 0);
-  const int one = 1;
-  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-#ifdef SO_REUSEPORT
-  setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
-#endif
-  sockaddr_in here = {};
-  here.sin_family = AF_INET; here.sin_port = htons(BEACON_PORT); here.sin_addr.s_addr = htonl(INADDR_ANY);
-  if (bind(s, (sockaddr*)&here, sizeof here)) perror("listening for the comma");
-  int port = 0;
-  if (const char* fixed = getenv("COMMA")) {  // for testing: an address, and maybe :port
-    const std::string f = fixed; const size_t colon = f.find(':');
-    port = colon == std::string::npos ? 8099 : atoi(f.c_str() + colon + 1);
-    std::lock_guard<std::mutex> l(m); ip = f.substr(0, colon);
+  // Comma connects over Bluetooth only (BLE / RFCOMM). COMMA=ip[:port] stays available for desktop bench testing.
+  const char* fixed = getenv("COMMA");
+  if (!fixed || !*fixed) return;
+  const std::string f = fixed;
+  const size_t colon = f.find(':');
+  const int port = colon == std::string::npos ? 8099 : atoi(f.c_str() + colon + 1);
+  {
+    std::lock_guard<std::mutex> l(m);
+    ip = f.substr(0, colon);
   }
-  double next = 0, found = -1e9;
+  double next = 0;
   while (!quit) {
-    pollfd p = {s, POLLIN, 0};
-    poll(&p, 1, (int)std::clamp((next - now()) * 1000, 1.0, 100.0));
-    char t[1024];
-    sockaddr_in from = {}; socklen_t n = sizeof from;
-    ssize_t len;
-    while ((len = recvfrom(s, t, sizeof t, MSG_DONTWAIT, (sockaddr*)&from, &n)) > 0) {
-      Json b;
-      if (!Json::parse(std::string(t, (size_t)len), b) || b["type"].text != "beacon") continue;
-      const float where = b["http_port"].value(0);
-      if (where < 1 || where > 65535 || getenv("COMMA") || (port && wifiSilence() < GONE) || now() - found < 1.5) continue;  // the one we have still answers
-      char a[INET_ADDRSTRLEN];
-      if (!inet_ntop(AF_INET, &from.sin_addr, a, sizeof a)) continue;
-      found = now(); port = (int)where; next = 0; nextSettings = 0; menuVer.clear();
-      std::lock_guard<std::mutex> l(m);
-      ip = a;
-    }
-    if (port) for (const To to : {CONTROL, ROAD, SETTINGS}) post(to, address(), port);
-    if (!port || now() < next) continue;
+    const int waitMs = (int)std::clamp((next - now()) * 1000, 10.0, 100.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+    for (const To to : {CONTROL, ROAD, SETTINGS}) post(to, address(), port);
+    if (now() < next) continue;
     next = now() + 0.1;
     std::string body;
     Json answer;
@@ -225,14 +228,12 @@ void Link::loop() {
     std::string digits;
     { std::lock_guard<std::mutex> l(m); digits.swap(pinToTry); }
     if (digits.empty()) continue;
-    // Only the PIN and nothing to do: a right one is told that there is nothing to change.
     const std::string json = "{\"pin\":\"" + digits + "\"}";
     const int code = ask(address(), port, ::post(address(), "/control", json), body);
     const Pin is = code == 400 && body.find("nothing to change") != std::string::npos ? RIGHT : code == 403 && body.find("wrong") != std::string::npos ? WRONG : code == 429 ? LOCKED : code == 403 || code == 404 ? NOT_WANTED : WAITING;
     std::lock_guard<std::mutex> l(m);
-    if (!pinToTry.empty()) continue;  // another one was typed meanwhile
+    if (!pinToTry.empty()) continue;
     pinIs = is;
-    if (is == WAITING) pinToTry = digits;  // it didn't say: again with the next answer
+    if (is == WAITING) pinToTry = digits;
   }
-  close(s);
 }

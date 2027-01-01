@@ -395,20 +395,26 @@ void drawLooking(Canvas& c, const Drive& d, const Health& hp, float cats) {
   c.fill(454, c.w, PAPER);
   drawGarage(c, cats);
   char t[48];
-  const bool home = hp.wifi == "home", spot = hp.wifi == "hotspot", wifi = home ? hp.wifiSays == "Connected" : spot && hp.wifiSays == "Ready";
+  const bool btPaired = hp.bt == "paired", btReady = hp.bt == "ready", btParked = !d.answers && hp.comma.rfind("BLE", 0) == 0;
   c.box(1048, 8, 424, 178, 14, PANEL);
   const char *title, *a, *b;
-  if (d.answers) { title = "The comma is here"; a = "But A-ICBM isn't running."; b = "Is its USB adapter plugged in?"; }
-  else if (!wifi) { title = "Getting on Wi-Fi"; a = home ? "Looking for your home Wi-Fi" : "The hotspot is starting"; b = home ? "It switches to Hotspot if it can't" : "It takes a few seconds"; }
-  else if (home) { title = "Looking for the comma"; a = "Connected to your home Wi-Fi."; b = "It shows up when it's on there too"; }
-  else { title = "Looking for the comma"; a = "It joins this hotspot soon after"; b = "you turn the vehicle on"; }
-  c.text(1066, 38, title, 29, d.answers ? AMBER : WHITE, true, LEFT);
+  std::string btLine;
+  Rgb titleC = WHITE, dotC = TEAL;
+  if (d.answers) { title = "The comma is here"; a = "But A-ICBM isn't running."; b = "Is its USB adapter plugged in?"; titleC = dotC = AMBER; }
+  else if (btParked) { title = "BluePilot parked"; a = "Connected over Bluetooth."; b = "Driving view starts at ignition"; titleC = GREEN; dotC = GREEN; }
+  else if (btPaired) { title = "Looking for the comma"; btLine = "Bluetooth paired (" + hp.btSays + ")."; a = btLine.c_str(); b = "Connects when your comma wakes up"; }
+  else if (btReady) { title = "Pair your comma"; a = "Open Setup \u203a Bluetooth here"; b = "and Companion \u203a Pair on comma"; }
+  else { title = "Starting Bluetooth"; a = "Waiting for the Bluetooth radio"; b = "This takes a few seconds"; }
+  c.text(1066, 38, title, 29, titleC, true, LEFT);
   c.text(1066, 82, a, 22, SOFT, false, LEFT); c.text(1066, 112, b, 22, SOFT, false, LEFT);
   snprintf(t, sizeof t, "%d:%02d", (int)d.away / 60, (int)d.away % 60);
   c.text(1066, 156, t, 26, FAINT, true, LEFT);
-  for (int i = 0; i < 3; i++) c.dot(1424 + i * 16, 156, 4 + 1.6f * std::max(0.0f, sinf(d.clock * 4 - i * 0.9f)), d.answers ? AMBER : TEAL);
+  for (int i = 0; i < 3; i++) c.dot(1424 + i * 16, 156, 4 + 1.6f * std::max(0.0f, sinf(d.clock * 4 - i * 0.9f)), dotC);
   // how far it gets
-  const struct { const char* name; Rgb k; } step[3] = {{"Wi-Fi", wifi ? GREEN : AMBER}, {"Comma", d.answers ? GREEN : wifi ? AMBER : FAINT}, {"A-ICBM", d.answers ? RED : FAINT}};
+  const struct { const char* name; Rgb k; } step[3] = {
+      {"Bluetooth", btPaired ? GREEN : btReady ? AMBER : FAINT},
+      {"Comma", d.answers || btParked ? GREEN : btPaired ? AMBER : FAINT},
+      {"Driving", d.answers ? RED : btParked ? TEAL : FAINT}};
   c.box(1048, 194, 424, 102, 14, PANEL);
   for (int i = 0; i < 3; i++) { const float x = 1118 + i * 142; if (i) c.box(x - 116, 229, 90, 4, 2, {50, 62, 76}); c.dot(x, 231, 13, step[i].k); c.text(x, 270, step[i].name, 19, WHITE); }
   viewDots(c, ROAD);
@@ -425,6 +431,12 @@ void drawView(Canvas& c, int view, const Drive& d, const History& h, const Look&
     case MOTION: drawMotion(c, d, h); break;
     case BEFORE: drawBefore(c, d); break;
     default: drawAfter(c, d, h);
+  }
+  if (d.mode == Drive::LIVE && d.nativeOnly && (view == TRUCK || view == POWER || view == MOTION)) {
+    const char* const tip = "Native BluePilot BLE  \u00b7  Optional add-on unlocks full vehicle gauges";
+    const float w = Canvas::width(tip, 15, false) + 28;
+    c.box(967 - w / 2, 264, w, 28, 8, {12, 17, 24}, 0.92f, 1, {42, 56, 72});
+    c.text(967, 278, tip, 15, SOFT, false);
   }
   viewDots(c, view, look.drove);
 }

@@ -28,6 +28,9 @@ class BpBle {
   // Trigger 6-digit SPAKE2 pairing from Setup Hub.
   void pair(const std::string& mac, const std::string& name, const std::string& digits6, const std::string& deviceName);
   void forget();
+  void bookmark();
+  bool takeBookmarkNote(std::string& out);
+  void pauseLive(bool p) { livePaused = p; }
   PairStatus pairStatus() const;
 
   // Data fed into Link when Wi-Fi companion_server.py is not active.
@@ -67,8 +70,8 @@ class BpBle {
   Json newestState, menuDoc, valuesDoc;
   bool freshState = false;
   double answeredAt = -1e9;
-  std::string connLabel;
-  std::atomic<bool> isConnected{false}, isLive{false}, forgetReq{false}, quit{false};
+  std::string connLabel, bookmarkNote;
+  std::atomic<bool> isConnected{false}, isLive{false}, forgetReq{false}, bookmarkReq{false}, livePaused{false}, quit{false};
   std::atomic<int> watchEvery{10};
   std::thread worker;
 };

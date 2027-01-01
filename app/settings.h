@@ -71,6 +71,7 @@ struct Health : Pi {  // and about Tina, for Debug
   std::string version = "desk build";
   int btPairState = 0, btPairSeq = 0;  // BpBle::PairState
   std::string btPairMsg;
+  bool btLive = false;
 };
 
 const char* pinProblem(Link::Pin pin);  // why the comma would take nothing now, or nullptr
@@ -100,12 +101,13 @@ class Settings {
   static int tabAt(float x, float y);  // or -1
   bool restartAsked = false;           // said yes to
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
-  int wifiAsked = -1;                  // 0 hotspot, 1 home, 2 disconnect
+  int wifiAsked = -1;                  // 1 home, 2 disconnect
   bool wifiScanAsked = false;          // run tina-wifi scan
   bool wifiForgetAsked = false;        // run tina-wifi forget
   std::string wifiForgetSsid;          // empty = forget all saved home networks
   bool btScanAsked = false;            // run tina-bt scan
   bool btForgetAsked = false;          // run tina-bt forget
+  bool btBookmarkAsked = false;        // send native BP8 bookmark (op 12)
   bool btPairAsked = false;            // pair native BP8 BLE with 6-digit code
   std::string btPairMac, btPairName, btPairCode;
   bool nameChanged = false;            // deviceName changed; apply hostname live
@@ -197,8 +199,8 @@ class Settings {
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
   int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
-  enum KeyTarget { KEY_NAME, KEY_WIFI_PASS, KEY_SPOT_NAME, KEY_SPOT_PASS };
+  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
+  enum KeyTarget { KEY_NAME, KEY_WIFI_PASS };
   const char* truck = "";   // what a tap on the truck link says
   Update update;
   std::string version, promptedVersion;
@@ -210,16 +212,17 @@ class Settings {
   std::string wifiMode = "off", wifiSays = "Starting", wifiSsid, wifiScanState;
   std::vector<WifiNet> wifiScan;
   long long wifiScanNews = -1;
-  std::string savedHome, savedSpot, savedSpotPass, joiningSsid;
+  std::string savedHome, joiningSsid;
   std::vector<std::string> savedHomes;
   bool isSavedHome(const std::string& ssid) const;
-  int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 1 hotspot editor, 2 saved network actions
+  int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 2 saved network actions
   std::string btState = "off", btSays = "Starting", btAddr, btScanState;
   std::vector<BtDevice> btScan;
   long long btScanNews = -1;
   int btPage = 0;
   int btPairState = 0, btPairSeq = 0;
   std::string btPairMsg;
+  bool btLive = false;
   std::string btTargetMac, btTargetName;
   int keyTarget = KEY_NAME, keyLayer = 0, keyMin = 1, keyMax = 32;  // keyLayer: 0 lower, 1 upper, 2 nums, 3 syms
   std::string keyTitle, keyAction;

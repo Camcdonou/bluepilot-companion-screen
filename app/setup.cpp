@@ -1,4 +1,4 @@
-// Setup Hub overlays: Wi-Fi Hub (Home scanner + Forget/Disconnect + Hotspot setup), Bluetooth Hub, Device Hub, and QWERTY keyboard.
+// Setup Hub overlays: Wi-Fi Hub (scanner + Forget/Disconnect), Bluetooth Hub, Device Hub, and QWERTY keyboard.
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -94,8 +94,6 @@ void Settings::readSavedWifi() {
   if (access((dir + "/no-boot").c_str(), F_OK) != 0)
     add(readWifiField("/boot/wifi.txt", "name"));
   savedHome = savedHomes.empty() ? "" : savedHomes.front();
-  savedSpot = readWifiField(dir + "/hotspot", "name");
-  savedSpotPass = readWifiField(dir + "/hotspot", "password");
 }
 
 bool Settings::isSavedHome(const std::string& ssid) const {
@@ -117,6 +115,7 @@ void Settings::syncBt(const Health& hp) {
   btState = hp.bt;
   btSays = hp.btSays;
   btAddr = hp.btAddr;
+  btLive = hp.btLive;
   if (hp.btScanNews != btScanNews) {
     btScanNews = hp.btScanNews;
     btScan = hp.btScan;
@@ -132,10 +131,9 @@ void Settings::syncBt(const Health& hp) {
 }
 
 // ===== Wi-Fi Hub =====
-static const Box WF_SPOT{972, 14, 162, 54, 12}, WF_HOME{1142, 14, 162, 54, 12};
-static const Box WF_SCAN{602, 252, 134, 52, 12}, WF_FORGET{744, 252, 152, 52, 12}, WF_EDIT{904, 252, 162, 52, 12};
+static const Box WF_SCAN{602, 252, 164, 52, 12}, WF_FORGET{776, 252, 178, 52, 12};
 static const Box WF_PREV{1202, 252, 122, 52, 12}, WF_NEXT{1332, 252, 126, 52, 12};
-static const Box WF_SPOT_NAME{1298, 94, 148, 54, 12}, WF_SPOT_PASS{1298, 178, 148, 54, 12}, WF_BACK{602, 252, 164, 52, 12};
+static const Box WF_BACK{602, 252, 164, 52, 12};
 static const Box WF_ACT_MAIN{624, 170, 250, 54, 12}, WF_ACT_PASS{890, 170, 270, 54, 12}, WF_ACT_FORGET{1176, 170, 260, 54, 12};
 
 static Box netBox(int k) { return {602.0f + (k % 3) * 288.0f, 82.0f + (k / 3) * 82.0f, 278.0f, 74.0f, 12.0f}; }
@@ -146,47 +144,19 @@ static Rgb barsColour(int dbm) { return dbm >= -72 ? GREEN : dbm >= -82 ? AMBER 
 void Settings::drawWifiHub(Canvas& c) const {
   c.box(584, 4, 888, 312, 18, PANEL);
   c.text(604, 29, "Wi-Fi", 24, WHITE, true, LEFT);
-  std::string sub = wifiMode == "home" ? "Home" : wifiMode == "hotspot" ? "Hotspot" : "Off";
-  if (!wifiSays.empty()) sub += "  \u00b7  " + wifiSays;
-  if (wifiMode == "home" && !wifiSsid.empty()) sub += " (" + wifiSsid + ")";
-  else if (wifiMode == "hotspot" && !savedSpot.empty()) sub += " (" + savedSpot + ")";
-  fit(c, 604, 56, sub, 17, 356, SOFT, false, LEFT, 0.65f);
-
-  const bool isSpot = wifiMode == "hotspot", isHome = wifiMode == "home";
-  c.box(WF_SPOT.x, WF_SPOT.y, WF_SPOT.w, WF_SPOT.h, WF_SPOT.r, isSpot ? TEAL : KEY);
-  c.text(WF_SPOT.x + WF_SPOT.w / 2, WF_SPOT.y + WF_SPOT.h / 2, "Hotspot", 22, isSpot ? BLACK : WHITE);
-  c.box(WF_HOME.x, WF_HOME.y, WF_HOME.w, WF_HOME.h, WF_HOME.r, isHome ? TEAL : KEY);
-  c.text(WF_HOME.x + WF_HOME.w / 2, WF_HOME.y + WF_HOME.h / 2, "Home", 22, isHome ? BLACK : WHITE);
+  std::string sub = !wifiSsid.empty() ? ("Connected  \u00b7  " + wifiSsid)
+                  : wifiMode == "home" ? wifiSays
+                  : "Off";
+  fit(c, 604, 56, sub, 17, 690, !wifiSsid.empty() ? GREEN : SOFT, false, LEFT, 0.65f);
   c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
   c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
-
-  if (wifiSub == 1) {
-    // Hotspot editor
-    c.box(602, 84, 856, 74, 14, CARD);
-    c.text(622, 108, "Hotspot name", 16, SOFT, false, LEFT);
-    fit(c, 622, 137, savedSpot.empty() ? "Not set" : savedSpot, 24, 650, savedSpot.empty() ? AMBER : WHITE, true, LEFT, 0.7f);
-    c.box(WF_SPOT_NAME.x, WF_SPOT_NAME.y, WF_SPOT_NAME.w, WF_SPOT_NAME.h, WF_SPOT_NAME.r, TEAL);
-    c.text(WF_SPOT_NAME.x + WF_SPOT_NAME.w / 2, WF_SPOT_NAME.y + WF_SPOT_NAME.h / 2, "Edit", 22, BLACK);
-
-    c.box(602, 168, 856, 74, 14, CARD);
-    c.text(622, 192, "Hotspot password", 16, SOFT, false, LEFT);
-    const std::string passDesc = savedSpotPass.empty() ? "Not set (8+ characters)" : "Saved (" + std::to_string(savedSpotPass.size()) + " characters)";
-    fit(c, 622, 221, passDesc, 22, 650, savedSpotPass.empty() ? AMBER : WHITE, true, LEFT, 0.7f);
-    c.box(WF_SPOT_PASS.x, WF_SPOT_PASS.y, WF_SPOT_PASS.w, WF_SPOT_PASS.h, WF_SPOT_PASS.r, TEAL);
-    c.text(WF_SPOT_PASS.x + WF_SPOT_PASS.w / 2, WF_SPOT_PASS.y + WF_SPOT_PASS.h / 2, "Edit", 22, BLACK);
-
-    c.box(WF_BACK.x, WF_BACK.y, WF_BACK.w, WF_BACK.h, WF_BACK.r, KEY);
-    c.text(WF_BACK.x + WF_BACK.w / 2, WF_BACK.y + WF_BACK.h / 2, "Back", 22, WHITE);
-    c.text(786, 278, "5 GHz network at 192.168.4.1 for your comma", 18, SOFT, false, LEFT);
-    return;
-  }
 
   if (wifiSub == 2) {
     // Saved / connected network actions: Connect or Disconnect, Change password, Forget
     const bool cur = !wifiSsid.empty() && joiningSsid == wifiSsid;
     c.box(602, 84, 856, 156, 14, CARD);
     fit(c, 624, 114, joiningSsid, 28, 810, WHITE, true, LEFT, 0.7f);
-    c.text(624, 146, cur ? "Connected to this network" : "Saved home network  \u00b7  Not connected", 18, cur ? GREEN : TEAL, false, LEFT);
+    c.text(624, 146, cur ? "Connected to this network" : "Saved Wi-Fi network  \u00b7  Not connected", 18, cur ? GREEN : TEAL, false, LEFT);
     c.box(WF_ACT_MAIN.x, WF_ACT_MAIN.y, WF_ACT_MAIN.w, WF_ACT_MAIN.h, WF_ACT_MAIN.r, cur ? KEY : TEAL);
     c.text(WF_ACT_MAIN.x + WF_ACT_MAIN.w / 2, WF_ACT_MAIN.y + WF_ACT_MAIN.h / 2, cur ? "Disconnect" : "Connect", 22, cur ? AMBER : BLACK);
     c.box(WF_ACT_PASS.x, WF_ACT_PASS.y, WF_ACT_PASS.w, WF_ACT_PASS.h, WF_ACT_PASS.r, KEY);
@@ -199,25 +169,20 @@ void Settings::drawWifiHub(Canvas& c) const {
     return;
   }
 
-  if (!isHome) {
-    c.box(602, 84, 856, 156, 14, CARD);
-    c.text(624, 118, savedSpot.empty() ? "Hotspot isn't set up yet" : ("Hotspot: " + savedSpot).c_str(), 26, savedSpot.empty() ? AMBER : WHITE, true, LEFT);
-    c.text(624, 156, savedSpot.empty() ? "Tap Hotspot setup below to choose a name and password."
-                                       : "Your comma joins this 5 GHz network for driving.", 19, SOFT, false, LEFT);
-    c.text(624, 192, "Switch to Home above to scan for home Wi-Fi and install updates.", 18, FAINT, false, LEFT);
-  } else if (wifiScanState == "scanning") {
+  int pages = 1;
+  if (wifiScanState == "scanning") {
     c.box(602, 84, 856, 156, 14, CARD);
     c.text(1030, 146, "Scanning for Wi-Fi networks\u2026", 26, TEAL);
     c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (wifiScan.empty()) {
     c.box(602, 84, 856, 156, 14, CARD);
     const std::string msg = !wifiScanState.empty() ? wifiScanState
-                          : !savedHome.empty() ? "Saved home network: " + savedHome
+                          : !savedHome.empty() ? "Saved network: " + savedHome
                           : "No networks scanned yet";
     fit(c, 1030, 144, msg, 24, 800, !wifiScanState.empty() ? AMBER : WHITE, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "Tap Scan below to find nearby home Wi-Fi networks.", 18, SOFT, false);
+    c.text(1030, 184, "Tap Scan below to join Wi-Fi for updates & SSH.", 18, SOFT, false);
   } else {
-    const int pages = std::max(1, ((int)wifiScan.size() + 5) / 6);
+    pages = std::max(1, ((int)wifiScan.size() + 5) / 6);
     const int page = std::clamp(wifiPage, 0, pages - 1);
     const int start = page * 6;
     for (int k = 0; k < 6 && start + k < (int)wifiScan.size(); k++) {
@@ -242,8 +207,8 @@ void Settings::drawWifiHub(Canvas& c) const {
     }
   }
 
-  const bool canScan = isHome && wifiScanState != "scanning";
-  const bool hasSavedOrConn = isHome && (!wifiSsid.empty() || !savedHome.empty());
+  const bool canScan = wifiScanState != "scanning";
+  const bool hasSavedOrConn = !wifiSsid.empty() || !savedHome.empty();
   c.box(WF_SCAN.x, WF_SCAN.y, WF_SCAN.w, WF_SCAN.h, WF_SCAN.r, canScan ? TEAL : KEY);
   c.text(WF_SCAN.x + WF_SCAN.w / 2, WF_SCAN.y + WF_SCAN.h / 2, wifiScanState == "scanning" ? "Scanning\u2026" : "Scan", 21, canScan ? BLACK : FAINT);
   if (hasSavedOrConn) {
@@ -251,21 +216,14 @@ void Settings::drawWifiHub(Canvas& c) const {
     c.box(WF_FORGET.x, WF_FORGET.y, WF_FORGET.w, WF_FORGET.h, WF_FORGET.r, conn ? KEY : Rgb{66, 28, 34});
     c.text(WF_FORGET.x + WF_FORGET.w / 2, WF_FORGET.y + WF_FORGET.h / 2, conn ? "Disconnect" : "Forget", 20, conn ? AMBER : RED);
   }
-  const Box editB = hasSavedOrConn ? WF_EDIT : Box{744, 252, 224, 52, 12};
-  c.box(editB.x, editB.y, editB.w, editB.h, editB.r, KEY);
-  c.text(editB.x + editB.w / 2, editB.y + editB.h / 2, hasSavedOrConn ? "Hotspot" : "Hotspot setup", 20, WHITE);
+  if (pages <= 1) {
+    const float hintX = hasSavedOrConn ? 972.0f : 786.0f;
+    fit(c, hintX, 278, "Wi-Fi is for updates & SSH  \u00b7  Comma uses Bluetooth", 16, 1458 - hintX, FAINT, false, LEFT, 0.7f);
+  }
 }
 
 bool Settings::wifiHubButton(float x, float y, Box& b) const {
   if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
-  if (in(WF_SPOT, x, y)) { b = WF_SPOT; return true; }
-  if (in(WF_HOME, x, y)) { b = WF_HOME; return true; }
-  if (wifiSub == 1) {
-    if (in(WF_SPOT_NAME, x, y)) { b = WF_SPOT_NAME; return true; }
-    if (in(WF_SPOT_PASS, x, y)) { b = WF_SPOT_PASS; return true; }
-    if (in(WF_BACK, x, y)) { b = WF_BACK; return true; }
-    return false;
-  }
   if (wifiSub == 2) {
     if (in(WF_ACT_MAIN, x, y)) { b = WF_ACT_MAIN; return true; }
     if (in(WF_ACT_PASS, x, y)) { b = WF_ACT_PASS; return true; }
@@ -273,12 +231,10 @@ bool Settings::wifiHubButton(float x, float y, Box& b) const {
     if (in(WF_BACK, x, y)) { b = WF_BACK; return true; }
     return false;
   }
-  if (in(WF_SCAN, x, y)) { b = WF_SCAN; return wifiMode == "home" && wifiScanState != "scanning"; }
-  const bool hasSavedOrConn = wifiMode == "home" && (!wifiSsid.empty() || !savedHome.empty());
+  if (in(WF_SCAN, x, y)) { b = WF_SCAN; return wifiScanState != "scanning"; }
+  const bool hasSavedOrConn = !wifiSsid.empty() || !savedHome.empty();
   if (hasSavedOrConn && in(WF_FORGET, x, y)) { b = WF_FORGET; return true; }
-  const Box editB = hasSavedOrConn ? WF_EDIT : Box{744, 252, 224, 52, 12};
-  if (in(editB, x, y)) { b = editB; return true; }
-  if (wifiMode == "home" && !wifiScan.empty() && wifiScanState != "scanning") {
+  if (!wifiScan.empty() && wifiScanState != "scanning") {
     const int pages = std::max(1, ((int)wifiScan.size() + 5) / 6);
     const int page = std::clamp(wifiPage, 0, pages - 1);
     const int start = page * 6;
@@ -291,21 +247,6 @@ bool Settings::wifiHubButton(float x, float y, Box& b) const {
 
 void Settings::tapWifiHub(float x, float y) {
   if (in(CLOSE_BTN, x, y)) { question = NOTHING; wifiSub = 0; return; }
-  if (in(WF_SPOT, x, y)) {
-    if (savedSpot.empty() || savedSpotPass.size() < 8) { wifiSub = 1; note = "Set a hotspot name and password first"; return; }
-    if (wifiMode != "hotspot") { wifiAsked = 0; wifiSub = 0; note = "Switching to Hotspot"; }
-    return;
-  }
-  if (in(WF_HOME, x, y)) {
-    if (wifiMode != "home") { wifiAsked = 1; wifiSub = 0; note = "Switching to Home Wi-Fi"; }
-    return;
-  }
-  if (wifiSub == 1) {
-    if (in(WF_BACK, x, y)) { wifiSub = 0; return; }
-    if (in(WF_SPOT_NAME, x, y)) { openKeyboard(KEY_SPOT_NAME, "Hotspot name", savedSpot.empty() ? deviceName : savedSpot, "Save", 1, 28); return; }
-    if (in(WF_SPOT_PASS, x, y)) { openKeyboard(KEY_SPOT_PASS, "Hotspot pass", savedSpotPass, "Save", 8, 40); return; }
-    return;
-  }
   if (wifiSub == 2) {
     if (in(WF_BACK, x, y)) { wifiSub = 0; return; }
     const bool cur = !wifiSsid.empty() && joiningSsid == wifiSsid;
@@ -332,7 +273,7 @@ void Settings::tapWifiHub(float x, float y) {
     }
     return;
   }
-  const bool hasSavedOrConn = wifiMode == "home" && (!wifiSsid.empty() || !savedHome.empty());
+  const bool hasSavedOrConn = !wifiSsid.empty() || !savedHome.empty();
   if (hasSavedOrConn && in(WF_FORGET, x, y)) {
     if (!wifiSsid.empty()) {
       wifiAsked = 2;
@@ -343,18 +284,15 @@ void Settings::tapWifiHub(float x, float y) {
       wifiForgetAsked = true;
       savedHomes.clear();
       savedHome.clear();
-      note = "Forgot saved home Wi-Fi";
+      note = "Forgot saved Wi-Fi";
     }
     return;
   }
-  const Box editB = hasSavedOrConn ? WF_EDIT : Box{744, 252, 224, 52, 12};
-  if (in(editB, x, y)) { readSavedWifi(); wifiSub = 1; return; }
   if (in(WF_SCAN, x, y)) {
-    if (wifiMode != "home") { note = "Switch to Home mode to scan"; return; }
     if (wifiScanState != "scanning") { wifiScanAsked = true; wifiScanState = "scanning"; wifiPage = 0; }
     return;
   }
-  if (wifiMode == "home" && !wifiScan.empty() && wifiScanState != "scanning") {
+  if (!wifiScan.empty() && wifiScanState != "scanning") {
     const int pages = std::max(1, ((int)wifiScan.size() + 5) / 6);
     const int page = std::clamp(wifiPage, 0, pages - 1);
     if (pages > 1 && page > 0 && in(WF_PREV, x, y)) { wifiPage = page - 1; return; }
@@ -383,7 +321,7 @@ void Settings::tapWifiHub(float x, float y) {
 }
 
 // ===== Bluetooth Hub =====
-static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_FORGET{1270, 126, 168, 64, 12};
+static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_BOOKMARK{1064, 126, 194, 64, 12}, BT_FORGET{1270, 126, 168, 64, 12};
 
 void Settings::drawBtHub(Canvas& c) const {
   c.box(584, 4, 888, 312, 18, PANEL);
@@ -402,9 +340,13 @@ void Settings::drawBtHub(Canvas& c) const {
     c.text(1030, 184, "Exchanging SPAKE2 key with BluePilot over BLE.", 18, SOFT, false);
   } else if (btState == "paired") {
     c.box(602, 84, 856, 156, 14, CARD);
-    fit(c, 624, 122, "Paired: " + btSays, 28, 620, GREEN, true, LEFT, 0.7f);
-    c.text(624, 160, "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
+    fit(c, 624, 122, "Paired: " + btSays, 28, btLive ? 420 : 620, GREEN, true, LEFT, 0.7f);
+    c.text(624, 160, btLive ? "Live BluePilot 8 driving session active." : "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
     c.text(624, 194, "Both your comma and screen can stay on normal Wi-Fi.", 18, FAINT, false, LEFT);
+    if (btLive) {
+      c.box(BT_BOOKMARK.x, BT_BOOKMARK.y, BT_BOOKMARK.w, BT_BOOKMARK.h, BT_BOOKMARK.r, TEAL);
+      c.text(BT_BOOKMARK.x + BT_BOOKMARK.w / 2, BT_BOOKMARK.y + BT_BOOKMARK.h / 2, "Bookmark", 22, BLACK);
+    }
     c.box(BT_FORGET.x, BT_FORGET.y, BT_FORGET.w, BT_FORGET.h, BT_FORGET.r, KEY);
     c.text(BT_FORGET.x + BT_FORGET.w / 2, BT_FORGET.y + BT_FORGET.h / 2, "Forget", 22, AMBER);
   } else if (btState == "off") {
@@ -463,6 +405,7 @@ bool Settings::btHubButton(float x, float y, Box& b) const {
   if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
   if (btPairState == BpBle::PAIR_WORKING) return false;
   if (btState == "paired") {
+    if (btLive && in(BT_BOOKMARK, x, y)) { b = BT_BOOKMARK; return true; }
     if (in(BT_FORGET, x, y)) { b = BT_FORGET; return true; }
     return false;
   }
@@ -482,6 +425,11 @@ void Settings::tapBtHub(float x, float y) {
   if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
   if (btPairState == BpBle::PAIR_WORKING) return;
   if (btState == "paired") {
+    if (btLive && in(BT_BOOKMARK, x, y)) {
+      btBookmarkAsked = true;
+      note = "Bookmarking drive moment\u2026";
+      return;
+    }
     if (in(BT_FORGET, x, y)) {
       btForgetAsked = true;
       btState = "ready";
@@ -746,18 +694,6 @@ void Settings::tapKeyboard(float x, float y) {
           wifiAsked = 1;
           tell("Joining " + joiningSsid);
         } else note = "Could not save Wi-Fi";
-      } else if (keyTarget == KEY_SPOT_NAME) {
-        savedSpot = typed;
-        writeWifiFile(wifiDir() + "/hotspot", savedSpot, savedSpotPass);
-        if (savedSpotPass.size() >= 8 && wifiMode == "hotspot") wifiAsked = 0;
-        tell("Hotspot name saved");
-      } else if (keyTarget == KEY_SPOT_PASS) {
-        savedSpotPass = typed;
-        if (savedSpot.empty()) savedSpot = deviceName;
-        if (writeWifiFile(wifiDir() + "/hotspot", savedSpot, savedSpotPass)) {
-          if (wifiMode == "hotspot") wifiAsked = 0;
-          tell("Hotspot password saved");
-        } else note = "Could not save hotspot";
       }
       typed.clear();
       question = keyReturn;

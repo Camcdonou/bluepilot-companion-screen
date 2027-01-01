@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "bp_ble.h"
+#include "bp_rfcomm.h"
 #include "json.h"
 
 class Link {
@@ -23,15 +24,19 @@ class Link {
   void send(To to, int id, const std::string& fields, const std::string& digits);  // once; a newer one replaces one that is still waiting
   struct Reply { int id = 0, code = 0; Json body; };  // code 0: no answer
   bool reply(To to, Reply& out);
-  void watch(bool close) { every = close ? 2 : 10; ble.watch(every); }   // how often to ask for the comma's settings, in seconds
+  void watch(bool close) { every = close ? 2 : 10; ble.watch(every); rfcomm.watch(every); }   // how often to ask for the comma's settings, in seconds
   bool takeMenu(Json& out);                // the list of them, when it is new
   bool takeValues(Json& out);              // and what they are
-  bool hasMenu() const { return !noMenu || ble.connected(); } // false: this comma said it has none
+  bool hasMenu() const { return !noMenu || rfcomm.alive() || ble.connected(); } // false: this comma said it has none
+  bool settingsOnline() const { return silence() < 3 || ble.connected(); }
   // Native BluePilot 8 BLE pairing & status
   void pairBle(const std::string& mac, const std::string& name, const std::string& digits, const std::string& deviceName) {
     ble.pair(mac, name, digits, deviceName);
   }
-  void forgetBle() { ble.forget(); }
+  void forgetBle() { ble.forget(); rfcomm.forget(); }
+  void bookmarkBle() { ble.bookmark(); }
+  bool takeBookmarkNote(std::string& out) { return ble.takeBookmarkNote(out); }
+  bool bleLive() const { return ble.live(); }
   BpBle::PairStatus blePairStatus() const { return ble.pairStatus(); }
  private:
   float wifiSilence() const;
@@ -57,5 +62,6 @@ class Link {
   std::string ip;
   std::atomic<bool> quit{false};
   BpBle ble;
+  BpRfcomm rfcomm;
   std::thread side;  // last: it uses everything above
 };

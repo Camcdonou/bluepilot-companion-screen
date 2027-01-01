@@ -46,6 +46,7 @@ void Drive::hearTruck(const Json& t) {
 
 void Drive::hear(const Json& answer) {
   answers = true;
+  nativeOnly = answer["native_ble"].yes(false);
   const Json& s = answer["state"];
   sleeping = s.kind == Json::OBJECT ? answer["age_s"].value(1e9f) : 1e9f;
   if (sleeping > std::max(2.0f, answer["stale_s"].value(2))) return;
@@ -166,7 +167,7 @@ void Drive::follow(float dt, float silence) {
   if (mode != LIVE) {  // nothing here may pass for a reading, or keep the road moving
     mph = limit = target = lead = leadSeconds = leadMph = 0;
     wants = does = modelMph = curveIn = NAN;
-    why = STEADY; engaged = braking = besideLeft = besideRight = paused = off = false;
+    why = STEADY; engaged = braking = besideLeft = besideRight = paused = off = nativeOnly = false;
     street.clear(); nextLimit = bendMph = 0; here.known = false;
     reverse = sensed = crossLeft = crossRight = false; steer = NAN;
     lanes.clear(); edges.clear(); path.at.clear();

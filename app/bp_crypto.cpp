@@ -396,6 +396,7 @@ bool bpLiveSnapshotToDriveJson(const Json& snap, Json& out) {
   jSet(out, "age_s", jNum(0.0));
   jSet(out, "stale_s", jNum(2.0));
   jSet(out, "control_ok", jBool(true));
+  jSet(out, "native_ble", jBool(true));
   return true;
 }
 

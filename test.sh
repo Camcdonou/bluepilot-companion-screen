@@ -55,7 +55,7 @@ ok "missing file refused" '! up install < "$t/u.tar" 2>/dev/null && [ "$(cat "$t
 wifi() { PATH=$bin WIFI=$t/wifi TYPED=$t/w.txt busybox sh "$here/board/overlay/usr/sbin/tina-wifi" conf "$1" > "$t/w.conf"; }
 cp "$here/board/wifi.txt" "$t/w.txt"; wifi home
 ok "empty wifi.txt adds nothing" '! grep -q ssid "$t/w.conf"'
-ok "no hotspot without a name" '! wifi hotspot 2>/dev/null'
+ok "hotspot mode is disabled" '! PATH=$bin busybox sh "$here/board/overlay/usr/sbin/tina-wifi" hotspot 2>/dev/null'
 printf 'name=My "Home" $5\r\npassword=pa ss=w$rd\r\n' > "$t/w.txt"; wifi home
 ok "odd names survive" 'grep -q "ssid=4d792022486f6d6522202435$" "$t/w.conf"'
 ok "scrambled password only" 'grep -qE "^	psk=[0-9a-f]+$" "$t/w.conf" && ! grep -q "w.rd" "$t/w.conf"'
@@ -66,8 +66,6 @@ ok "open network" '[ "$(grep -c "key_mgmt=NONE" "$t/w.conf")" = 1 ]'
 : > "$t/wifi/no-boot"; wifi home
 ok "no-boot suppresses boot wifi.txt" '[ "$(grep -c "^network" "$t/w.conf")" = 2 ] && ! grep -q "4d792022486f6d6522202435" "$t/w.conf"'
 rm -f "$t/wifi/no-boot"
-printf 'name=comma\npassword=password2\n' > "$t/wifi/hotspot"
-ok "hotspot" 'wifi hotspot && grep -q "^ssid2=636f6d6d61$" "$t/w.conf" && grep -qE "^wpa_psk=[0-9a-f]+$" "$t/w.conf" && grep -q "^hw_mode=a$" "$t/w.conf" && ! grep -q password2 "$t/w.conf"'
 cat > "$t/scan.raw" <<'EOF'
 BSS aa:bb:cc:dd:ee:01(on wlan0)
 	signal: -72.00 dBm
@@ -149,11 +147,15 @@ ok "says it is being tried" 'get after && [ "$(says)" = "trying 0.2.0" ]'
 ok "no other one during that" '! get get dev 2>/dev/null'
 get after; echo "10.1" > "$t/run/tina-first-picture"; echo "home Looking for home Wi-Fi" > "$t/status"
 ok "not kept without Wi-Fi" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
-echo "hotspot Ready" > "$t/status"; touch "$t/noapp"
+echo "home Connected" > "$t/status"; touch "$t/noapp"
 ok "not kept without the app" '! PACE=0.005 get prove && grep -q "^os_prefix=a/" "$t/boot/config.txt"'
 rm "$t/noapp"
 printf '#!/bin/sh\necho $$\n' > "$t/fake/pidof"; ok "not kept when the app keeps starting over" '! PACE=0.005 get prove'
 printf '#!/bin/sh\necho 123\n' > "$t/fake/pidof"
+echo "home Not connected" > "$t/status"
+ok "kept when Wi-Fi is idle (no saved network)" 'get prove >/dev/null && grep -q "^os_prefix=b/" "$t/boot/config.txt" && [ "$(says)" = "done 0.2.0" ] && [ ! -e "$t/dl/trying" ]'
+fresh; cp "$t/u.tar" "$tar"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev; get get dev
+echo "root=/dev/mmcblk0p3 ro" > "$t/cmdline"; printf '0.2.0\nbuilt later\n' > "$t/version"; get after; echo "10.1" > "$t/run/tina-first-picture"; echo "home Connected" > "$t/status"
 ok "kept when it all works" 'get prove >/dev/null && grep -q "^os_prefix=b/" "$t/boot/config.txt" && [ "$(says)" = "done 0.2.0" ] && [ ! -e "$t/dl/trying" ]'
 fresh; cp "$t/u.tar" "$tar"; cp "$t/was" "$t/version"; notes dev 0.2.0 > "$t/n"; sign "$t/ours.key" "$t/n" "$dev"; get look dev; echo 0.2.0 > "$t/dl/trying"
 ok "tells when the old one is back" 'get after && says | grep -q "^failed 0.2.0 didn.t finish" && [ ! -e "$t/dl/trying" ]'
@@ -182,4 +184,114 @@ Device 02:00:4E:E5:9E:B3 BP-4E9B'
 bt_out=$(printf '%s\n' "$bt_in" | "$here/board/overlay/usr/sbin/tina-bt" scan-parse)
 ok "tina-bt prioritizes BP-XXXX and drops nameless MACs" '[ "$(printf "%s\n" "$bt_out" | wc -l | tr -d " ")" = "3" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 1p)" = "$(printf "2\t02:00:4E:E5:9E:B3\tBP-4E9B")" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 2p)" = "$(printf "1\t02:00:11:22:33:44\tBluePilot")" ]'
 ok "tina-bt forget clears saved bond" 'printf "name=BP-4E9B\n" > "$t/bond"; mkdir -p "$t/hci0"; BT_STATE="$t/bt-state" BT_BOND="$t/bond" BT_HCI="$t/hci0" "$here/board/overlay/usr/sbin/tina-bt" forget && [ ! -e "$t/bond" ] && [ "$(cat "$t/bt-state")" = "ready Ready" ]'
+
+# --- comma/bp_rfcomm_bridge.py: JSON-RPC bridge & standalone fallback ---
+ok "comma RFCOMM bridge forwards HTTP and falls back cleanly" 'python3 - "$here/comma/bp_rfcomm_bridge.py" << "PY"
+import http.server, json, socket, subprocess, sys, threading, time
+
+class MockSrv(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"state": {"v_mph": 42.5}, "age_s": 0.1}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0); req = json.loads(self.rfile.read(n))
+        body = json.dumps({"error": "nothing to change"} if "paused" not in req else {"seq": 1}).encode()
+        self.send_response(400 if "paused" not in req else 202); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *_a): pass
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), MockSrv)
+http_port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+s = socket.socket(); s.bind(("127.0.0.1", 0)); tcp_port = s.getsockname()[1]; s.close()
+proc = subprocess.Popen([sys.executable, sys.argv[1], "--tcp", str(tcp_port), "--upstream", f"http://127.0.0.1:{http_port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    c = None
+    for _ in range(30):
+        try: c = socket.create_connection(("127.0.0.1", tcp_port), timeout=1); break
+        except OSError: time.sleep(0.05)
+    assert c is not None
+    c.sendall(b"{\"id\":1,\"op\":\"state\"}\n")
+    r1 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r1["id"] == 1 and r1["code"] == 200 and r1["body"]["state"]["v_mph"] == 42.5
+    c.sendall(b"{\"id\":2,\"op\":\"control\",\"body\":{\"pin\":\"1234\"}}\n")
+    r2 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
+    c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
+    r3 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.4.0"
+    c.close()
+finally:
+    proc.terminate(); proc.wait(timeout=3); srv.shutdown()
+PY'
+
+# --- comma/install.sh: compatibility check, headless install/upgrade/dry-run/uninstall, and JSON output ---
+ok "comma installer headless check, dry-run, install, idempotent noop, upgrade, and uninstall" 'python3 - "$here/comma/install.sh" "$here/comma" "$t" << "PY"
+import json, os, shutil, subprocess, sys
+
+installer, src_dir, tmp = sys.argv[1:]
+dest = os.path.join(tmp, "companion-bt")
+op_dir = os.path.join(tmp, "openpilot")
+params = os.path.join(tmp, "params")
+sd_dir = os.path.join(tmp, "systemd")
+os.makedirs(os.path.join(op_dir, "common"), exist_ok=True)
+os.makedirs(os.path.join(op_dir, "bluepilot", "system", "bluetooth"), exist_ok=True)
+os.makedirs(params, exist_ok=True)
+open(os.path.join(op_dir, "common", "version.h"), "w").write("#define COMMA_VERSION \"0.9.8-bp8\"\n")
+open(os.path.join(params, "BluetoothEnabled"), "w").write("0")
+
+env = dict(os.environ, BP_DEST=dest, BP_OPENPILOT=op_dir, BP_PARAMS=params,
+           BP_SYSTEMD_DIR=sd_dir, BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
+
+def run(*args, extra_env=None):
+    e = dict(env, **(extra_env or {}))
+    p = subprocess.run(["bash", installer, *args], capture_output=True, text=True, env=e)
+    return p.returncode, json.loads(p.stdout) if "--json" in args and p.stdout.strip() else p.stdout
+
+# 1. Headless compatibility check (read-only)
+rc, d = run("--headless", "--check", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["compatible"] and d["action"] == "check"
+assert d["bluepilot"]["native_ble"] is True and d["bluepilot"]["version"] == "0.9.8-bp8"
+assert d["addon"]["installed"] is False and d["addon"]["version_relation"] == "new_install"
+assert not os.path.exists(dest)
+
+# 2. Dry-run install leaves filesystem untouched
+rc, d = run("--headless", "--install", "--dry-run", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["dry_run"] and d["action"] == "dry_run"
+assert not os.path.exists(dest) and open(os.path.join(params, "BluetoothEnabled")).read() == "0"
+
+# 3. Real headless install
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "install"
+assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+assert open(os.path.join(params, "BluetoothEnabled")).read().strip() == "1"
+assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
+
+# 4. Idempotent re-run is a clean noop (exit 0)
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_relation"] == "up_to_date"
+
+# 5. Simulated older installed version triggers upgrade
+open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "upgrade"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+
+# 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
+bad_src = os.path.join(tmp, "bad_src")
+os.makedirs(bad_src, exist_ok=True)
+open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
+rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
+assert rc == 3 and not d["ok"] and not d["compatible"]
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+
+# 7. Headless uninstall removes add-on & unit while leaving openpilot intact
+rc, d = run("--headless", "--uninstall", "--json")
+assert rc == 0 and d["ok"] and d["action"] == "uninstall"
+assert not os.path.exists(dest)
+assert not os.path.exists(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
+assert os.path.isdir(op_dir)
+PY'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

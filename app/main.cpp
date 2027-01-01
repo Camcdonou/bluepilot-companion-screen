@@ -216,7 +216,7 @@ int main() {
     }
     if (settings.wifiAsked >= 0) {
       const int w = settings.wifiAsked; settings.wifiAsked = -1;
-      run("tina-wifi", w == 2 ? "disconnect" : w == 1 ? "home" : "hotspot");
+      run("tina-wifi", w == 2 ? "disconnect" : "home");
     }
     if (settings.wifiForgetAsked) {
       settings.wifiForgetAsked = false;
@@ -232,6 +232,8 @@ int main() {
       settings.btPairCode.clear();
     }
     if (settings.btForgetAsked) { settings.btForgetAsked = false; link.forgetBle(); run("tina-bt", "forget"); }
+    if (settings.btBookmarkAsked) { settings.btBookmarkAsked = false; link.bookmarkBle(); }
+    if (std::string bm; link.takeBookmarkNote(bm)) settings.tell(bm);
     if (settings.nameChanged) {
       settings.nameChanged = false;
       const std::string slug = Settings::hostSlug(settings.deviceName);
@@ -274,6 +276,7 @@ int main() {
     history.step(drive);
     watcher.copyTo(health);
     health.comma = link.address();
+    health.btLive = link.bleLive();
     if (const BpBle::PairStatus ps = link.blePairStatus(); ps.seq != health.btPairSeq) {
       health.btPairSeq = ps.seq;
       health.btPairState = ps.state;
