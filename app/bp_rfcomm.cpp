@@ -15,10 +15,6 @@
 
 #include "bp_crypto.h"
 
-#ifdef BP_BLE_ENABLED
-#include <dbus/dbus.h>
-#endif
-
 static double rNow() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -87,21 +83,31 @@ bool BpRfcomm::takeValues(Json& out) {
   return true;
 }
 
+void BpRfcomm::setTarget(const std::string& mac, uint8_t addrType, const std::string& name) {
+  std::lock_guard<std::mutex> l(m);
+  targetMac = mac;
+  targetAddrType = addrType ? addrType : 2;
+  if (!name.empty()) targetName = name;
+}
+
 #ifndef BP_BLE_ENABLED
 void BpRfcomm::loop() {}
 #else
 
 static const int AF_BT = 31;
-static const int BTPROTO_RFCOMM_ = 3;
+static const int BTPROTO_L2CAP_ = 0;
 static const int SOL_BT = 274;
 static const int BT_SECURITY_ = 4;
 static const uint8_t BT_SECURITY_LOW_ = 1;
-static const uint8_t RFCOMM_CHANNEL = 22;
+static const uint16_t L2CAP_PSM = 0x0080;
+static const size_t L2CAP_CHUNK = 512;
 
-struct SockAddrRc {
-  sa_family_t rc_family;
-  uint8_t rc_bdaddr[6];
-  uint8_t rc_channel;
+struct SockAddrL2 {
+  sa_family_t l2_family;
+  uint16_t l2_psm;
+  uint8_t l2_bdaddr[6];
+  uint16_t l2_cid;
+  uint8_t l2_bdaddr_type;  // 1=LE_PUBLIC, 2=LE_RANDOM
 };
 
 struct BtSecurity {
@@ -109,116 +115,10 @@ struct BtSecurity {
   uint8_t key_size;
 };
 
-static std::string findBprfMacOnBus(DBusConnection* bus) {
-  DBusMessage* msg = dbus_message_new_method_call("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
-  if (!msg) return "";
-  DBusError err;
-  dbus_error_init(&err);
-  DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, msg, 3000, &err);
-  dbus_message_unref(msg);
-  if (dbus_error_is_set(&err)) dbus_error_free(&err);
-  if (!rep) return "";
-
-  std::string found;
-  DBusMessageIter root, objArr;
-  if (dbus_message_iter_init(rep, &root) && dbus_message_iter_get_arg_type(&root) == DBUS_TYPE_ARRAY) {
-    dbus_message_iter_recurse(&root, &objArr);
-    while (found.empty() && dbus_message_iter_get_arg_type(&objArr) == DBUS_TYPE_DICT_ENTRY) {
-      DBusMessageIter objEntry, ifaceArr;
-      dbus_message_iter_recurse(&objArr, &objEntry);
-      dbus_message_iter_next(&objEntry);
-      if (dbus_message_iter_get_arg_type(&objEntry) == DBUS_TYPE_ARRAY) {
-        dbus_message_iter_recurse(&objEntry, &ifaceArr);
-        while (found.empty() && dbus_message_iter_get_arg_type(&ifaceArr) == DBUS_TYPE_DICT_ENTRY) {
-          DBusMessageIter ifaceEntry, propArr;
-          dbus_message_iter_recurse(&ifaceArr, &ifaceEntry);
-          const char* iface = nullptr;
-          dbus_message_iter_get_basic(&ifaceEntry, &iface);
-          dbus_message_iter_next(&ifaceEntry);
-          if (iface && !strcmp(iface, "org.bluez.Device1") &&
-              dbus_message_iter_get_arg_type(&ifaceEntry) == DBUS_TYPE_ARRAY) {
-            dbus_message_iter_recurse(&ifaceEntry, &propArr);
-            while (found.empty() && dbus_message_iter_get_arg_type(&propArr) == DBUS_TYPE_DICT_ENTRY) {
-              DBusMessageIter pe, var;
-              dbus_message_iter_recurse(&propArr, &pe);
-              const char* pk = nullptr;
-              dbus_message_iter_get_basic(&pe, &pk);
-              dbus_message_iter_next(&pe);
-              dbus_message_iter_recurse(&pe, &var);
-              if (pk && !strcmp(pk, "ManufacturerData") && dbus_message_iter_get_arg_type(&var) == DBUS_TYPE_ARRAY) {
-                DBusMessageIter mArr;
-                dbus_message_iter_recurse(&var, &mArr);
-                while (found.empty() && dbus_message_iter_get_arg_type(&mArr) == DBUS_TYPE_DICT_ENTRY) {
-                  DBusMessageIter me, mv, bytes;
-                  dbus_message_iter_recurse(&mArr, &me);
-                  dbus_uint16_t cid = 0;
-                  dbus_message_iter_get_basic(&me, &cid);
-                  dbus_message_iter_next(&me);
-                  dbus_message_iter_recurse(&me, &mv);
-                  if (cid == 0xffff && dbus_message_iter_get_arg_type(&mv) == DBUS_TYPE_ARRAY) {
-                    dbus_message_iter_recurse(&mv, &bytes);
-                    const uint8_t* ptr = nullptr;
-                    int len = 0;
-                    dbus_message_iter_get_fixed_array(&bytes, &ptr, &len);
-                    if (ptr && len >= 10 && !memcmp(ptr, "BPRF", 4)) {
-                      char buf[24];
-                      snprintf(buf, sizeof buf, "%02X:%02X:%02X:%02X:%02X:%02X",
-                               ptr[4], ptr[5], ptr[6], ptr[7], ptr[8], ptr[9]);
-                      found = buf;
-                    }
-                  }
-                  dbus_message_iter_next(&mArr);
-                }
-              }
-              dbus_message_iter_next(&propArr);
-            }
-          }
-          dbus_message_iter_next(&ifaceArr);
-        }
-      }
-      dbus_message_iter_next(&objArr);
-    }
-  }
-  dbus_message_unref(rep);
-  return found;
-}
-
-static std::string discoverRfcommMac(std::atomic<bool>& quit) {
-  DBusError err;
-  dbus_error_init(&err);
-  DBusConnection* bus = dbus_bus_get_private(DBUS_BUS_SYSTEM, &err);
-  if (dbus_error_is_set(&err)) dbus_error_free(&err);
-  if (!bus) return "";
-  dbus_connection_set_exit_on_disconnect(bus, FALSE);
-
-  std::string mac = findBprfMacOnBus(bus);
-  if (mac.empty() && !quit) {
-    // Brief passive LE scan to catch the comma's silent BPRF ManufacturerData beacon
-    auto call = [&](const char* method) {
-      DBusMessage* m = dbus_message_new_method_call("org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", method);
-      if (!m) return;
-      DBusError e;
-      dbus_error_init(&e);
-      if (DBusMessage* r = dbus_connection_send_with_reply_and_block(bus, m, 2000, &e)) dbus_message_unref(r);
-      if (dbus_error_is_set(&e)) dbus_error_free(&e);
-      dbus_message_unref(m);
-    };
-    call("StartDiscovery");
-    for (int i = 0; i < 12 && !quit && mac.empty(); i++) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(250));
-      mac = findBprfMacOnBus(bus);
-    }
-    call("StopDiscovery");
-  }
-  dbus_connection_close(bus);
-  dbus_connection_unref(bus);
-  return mac;
-}
-
 static bool parseBdaddr(const std::string& mac, uint8_t out[6]) {
   unsigned b[6];
   if (sscanf(mac.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x", b, b + 1, b + 2, b + 3, b + 4, b + 5) != 6) return false;
-  // Linux sockaddr_rc stores BD_ADDR in little-endian byte order
+  // Linux sockaddr_l2 stores BD_ADDR in little-endian byte order
   for (int i = 0; i < 6; i++) out[i] = (uint8_t)b[5 - i];
   return true;
 }
@@ -231,7 +131,8 @@ static bool sendAll(int fd, const std::string& line, double timeoutS) {
     if (left <= 0) return false;
     pollfd p = {fd, POLLOUT, 0};
     if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) return false;
-    const ssize_t n = ::send(fd, line.data() + off, line.size() - off, MSG_NOSIGNAL);
+    const size_t chunk = std::min(L2CAP_CHUNK, line.size() - off);
+    const ssize_t n = ::send(fd, line.data() + off, chunk, MSG_NOSIGNAL);
     if (n > 0) off += (size_t)n;
     else if (errno != EAGAIN && errno != EINTR) return false;
   }
@@ -259,18 +160,20 @@ static bool recvLine(int fd, std::string& buf, std::string& out, double timeoutS
   }
 }
 
-static int rfcommConnect(const std::string& mac, double timeoutS) {
+static int l2capConnect(const std::string& mac, uint8_t addrType, double timeoutS) {
   uint8_t bd[6];
   if (!parseBdaddr(mac, bd)) return -1;
-  const int fd = socket(AF_BT, SOCK_STREAM, BTPROTO_RFCOMM_);
+  const int fd = socket(AF_BT, SOCK_SEQPACKET, BTPROTO_L2CAP_);
   if (fd < 0) return -1;
   BtSecurity sec = {BT_SECURITY_LOW_, 0};
   setsockopt(fd, SOL_BT, BT_SECURITY_, &sec, sizeof sec);
   fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-  SockAddrRc addr = {};
-  addr.rc_family = AF_BT;
-  memcpy(addr.rc_bdaddr, bd, 6);
-  addr.rc_channel = RFCOMM_CHANNEL;
+  SockAddrL2 addr = {};
+  addr.l2_family = AF_BT;
+  addr.l2_psm = L2CAP_PSM;  // little-endian on ARM64
+  memcpy(addr.l2_bdaddr, bd, 6);
+  addr.l2_cid = 0;
+  addr.l2_bdaddr_type = addrType;
   bool ok = connect(fd, (sockaddr*)&addr, sizeof addr) == 0;
   if (!ok && errno == EINPROGRESS) {
     pollfd p = {fd, POLLOUT, 0};
@@ -285,58 +188,38 @@ static int rfcommConnect(const std::string& mac, double timeoutS) {
 
 void BpRfcomm::loop() {
   int reqId = 0;
-  int failStreak = 0;
   while (!quit) {
     resetReq = false;
     std::string mac, name = "BluePilot";
-    const std::string bondFile = access("/data", W_OK) == 0 ? "/data/tina/bp-bond" : "/tmp/tina-bp-bond";
+    uint8_t addrType = 2;
     if (const char* envMac = getenv("BP_RFCOMM_MAC")) {
       mac = envMac;
     } else {
-      BpBond bond;
-      if (bpLoadBond(bondFile, bond)) {
-        if (!bond.name.empty()) name = bond.name;
-        if (!bond.rfcommMac.empty() && failStreak < 2) {
-          mac = bond.rfcommMac;
-        } else {
-          const std::string found = discoverRfcommMac(quit);
-          if (!found.empty()) {
-            mac = found;
-            failStreak = 0;
-            if (bond.rfcommMac != found) {
-              bond.rfcommMac = found;
-              bpSaveBond(bondFile, bond);
-              printf("bp-rfcomm: discovered comma BR/EDR address %s\n", found.c_str());
-            }
-          } else if (!bond.rfcommMac.empty()) {
-            mac = bond.rfcommMac;
-          } else if (!bond.mac.empty()) {
-            mac = bond.mac;
-          }
-        }
-      }
+      std::lock_guard<std::mutex> l(m);
+      mac = targetMac;
+      addrType = targetAddrType;
+      if (!targetName.empty()) name = targetName;
     }
     if (mac.empty()) {
-      std::this_thread::sleep_for(std::chrono::seconds(2));
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
       continue;
     }
 
-    const int fd = rfcommConnect(mac, 4.0);
+    int fd = l2capConnect(mac, addrType, 3.0);
+    if (fd < 0) fd = l2capConnect(mac, addrType == 2 ? 1 : 2, 2.0);
     if (fd < 0) {
-      failStreak++;
       // Optional add-on not installed or comma asleep — quiet backoff
-      for (int i = 0; i < 120 && !quit && !resetReq; i++)
+      for (int i = 0; i < 80 && !quit && !resetReq; i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       continue;
     }
-    failStreak = 0;
 
     {
       std::lock_guard<std::mutex> l(m);
-      peerLabel = "RFCOMM \u00b7 " + name;
+      peerLabel = "BT+ \u00b7 " + name;
       menuVer.clear();
     }
-    printf("bp-rfcomm: connected to %s (%s) ch %d\n", name.c_str(), mac.c_str(), (int)RFCOMM_CHANNEL);
+    printf("bp-l2cap: connected to %s (%s type=%d) PSM 0x%04x\n", name.c_str(), mac.c_str(), (int)addrType, (unsigned)L2CAP_PSM);
 
     std::string rxBuf;
     auto rpc = [&](const std::string& op, const std::string& bodyJson, Json& repOut, int& codeOut, double timeoutS = 2.0) -> bool {

@@ -258,7 +258,7 @@ void Settings::debug(Canvas& c, const Drive& d, const History& h, const Health& 
   const float w = (WIDTH - 5 * 22) / 6;
   char hot[16]; if (hp.lowNow()) snprintf(hot, sizeof hot, "Low power"); else if (hp.hot <= 0) snprintf(hot, sizeof hot, "\u2013"); else snprintf(hot, sizeof hot, "%.0f\u00b0C", hp.hot);
   const bool demo = d.mode == Drive::DEMO, live = d.mode == Drive::LIVE;
-  const bool bleConn = hp.comma.rfind("BLE", 0) == 0, rfConn = hp.comma.rfind("RFCOMM", 0) == 0;
+  const bool bleConn = hp.comma.rfind("BLE", 0) == 0, rfConn = hp.comma.rfind("BT+", 0) == 0 || hp.comma.rfind("RFCOMM", 0) == 0;
   const char* none = demo ? "Demo" : "\u2013";
   const std::string btText = hp.bt == "paired" ? ("Paired: " + hp.btSays) : hp.bt == "ready" ? "Ready" : hp.btSays;
   const struct { const char *name, *says; Rgb c; } link[6] = {

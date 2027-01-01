@@ -17,14 +17,12 @@ Modes:
 from __future__ import annotations
 
 import argparse
-import atexit
+import ctypes
 import json
 import math
 import os
-import re
 import socket
 import struct
-import subprocess
 import sys
 import threading
 import time
@@ -32,15 +30,19 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-BRIDGE_VERSION = "0.4.3"
+BRIDGE_VERSION = "0.4.4"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
-DEFAULT_CHANNEL = 22
+DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
 DEFAULT_UPSTREAM = "http://127.0.0.1:8099"
+AF_BLUETOOTH = 31
+BTPROTO_L2CAP = 0
+BDADDR_LE_PUBLIC = 1
+BDADDR_LE_RANDOM = 2
 SOL_BLUETOOTH = 274
 BT_SECURITY = 4
 BT_SECURITY_LOW = 1
-BPRF_ADV_INSTANCE = 2
+MAX_CHUNK = 512  # Safely under default 672-byte L2CAP CoC MTU
 
 
 class UpstreamHttp:
@@ -297,7 +299,8 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
                     code, out = 404, {"error": "upstream companion_server not running"}
 
             reply = json.dumps({"id": req_id, "code": code, "body": out}, separators=(",", ":")).encode("utf-8") + b"\n"
-            conn.sendall(reply)
+            for off in range(0, len(reply), MAX_CHUNK):
+                conn.sendall(reply[off:off + MAX_CHUNK])
     except OSError:
         pass
     finally:
@@ -305,96 +308,38 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
         print(f"[bp-rfcomm] client disconnected: {peer}", flush=True)
 
 
-def read_hci_mac(hci: str = "hci0") -> str:
-    # 1. hciconfig hci0 -> "BD Address: 02:00:4E:E5:9E:B3"
+def bind_le_l2cap(psm: int) -> socket.socket:
+    """Create and bind an LE L2CAP CoC (SOCK_SEQPACKET) listening socket (works on ControllerMode=le)."""
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    srv = socket.socket(AF_BLUETOOTH, socket.SOCK_SEQPACKET, BTPROTO_L2CAP)
     try:
-        out = subprocess.run(["hciconfig", hci], capture_output=True, text=True, timeout=2, check=False).stdout or ""
-        m = re.search(r"BD Address:\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
-        if m:
-            return m.group(1).upper()
-    except OSError:
-        pass
-    # 2. btmgmt --index 0 info -> "addr 02:00:4E:E5:9E:B3"
-    try:
-        idx = hci[3:] if hci.startswith("hci") and hci[3:].isdigit() else "0"
-        out = subprocess.run(["btmgmt", "--index", idx, "info"], capture_output=True, text=True, timeout=2, check=False).stdout or ""
-        m = re.search(r"\baddr\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
-        if m:
-            return m.group(1).upper()
-    except OSError:
-        pass
-    # 3. Fallback: sysfs (some newer kernels)
-    try:
-        mac = open(f"/sys/class/bluetooth/{hci}/address").read().strip().upper()
-        if re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", mac):
-            return mac
-    except OSError:
-        pass
-    return ""
+        try:
+            srv.setsockopt(SOL_BLUETOOTH, BT_SECURITY, struct.pack("BB", BT_SECURITY_LOW, 0))
+        except OSError:
+            pass
+        # struct sockaddr_l2 { uint16 family, uint16 psm, uint8 bdaddr[6], uint16 cid, uint8 bdaddr_type, uint8 pad }
+        addr = struct.pack("<HH6sHBB", AF_BLUETOOTH, psm, b"\x00" * 6, 0, BDADDR_LE_RANDOM, 0)
+        if libc.bind(srv.fileno(), addr, len(addr)) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+        srv.listen(2)
+        return srv
+    except Exception:
+        srv.close()
+        raise
 
 
-def build_bprf_adv_hex(mac: str) -> str:
-    """Build 14-byte BLE Manufacturer Specific Data AD element carrying 'BPRF' + 6-byte BR/EDR MAC."""
-    raw = mac.replace(":", "").lower()
-    if not re.match(r"^[0-9a-f]{12}$", raw):
-        return ""
-    # 0x0d (len 13) | 0xff (Manufacturer Data) | 0xffff (Company ID) | "BPRF" (42505246) | 6-byte MAC
-    return "0dffffff42505246" + raw
-
-
-def ensure_bt_connectable_and_beacon() -> str:
-    """Enable BR/EDR Page Scan (pscan) and publish the silent BPRF BLE beacon with our real BR/EDR MAC."""
-    mac = read_hci_mac("hci0")
-    if not mac:
-        return ""
-    # Allow incoming Classic RFCOMM connections (connectable, NOT discoverable)
-    subprocess.run(["btmgmt", "--index", "0", "connectable", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    subprocess.run(["hciconfig", "hci0", "pscan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    # Register silent LE broadcast instance 2 (-g general-discoverable, non-connectable, no LocalName)
-    # carrying our static BR/EDR MAC (17 bytes total <= 31-byte limit; leaves BP8 instance 1 untouched)
-    ad_hex = build_bprf_adv_hex(mac)
-    if ad_hex:
-        subprocess.run(
-            ["btmgmt", "--index", "0", "add-adv", "-g", "-d", ad_hex, str(BPRF_ADV_INSTANCE)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-        )
-    return mac
-
-
-def remove_bprf_beacon() -> None:
-    subprocess.run(
-        ["btmgmt", "--index", "0", "rm-adv", str(BPRF_ADV_INSTANCE)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-    )
-
-
-def serve_rfcomm(channel: int, upstream: UpstreamHttp, cereal: CerealFallback) -> None:
-    atexit.register(remove_bprf_beacon)
-
-    def beacon_watchdog() -> None:
-        while True:
-            ensure_bt_connectable_and_beacon()
-            time.sleep(10.0)
-
-    threading.Thread(target=beacon_watchdog, daemon=True).start()
-
+def serve_l2cap(psm: int, upstream: UpstreamHttp, cereal: CerealFallback) -> None:
     while True:
         srv = None
         try:
-            mac = ensure_bt_connectable_and_beacon()
-            srv = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-            try:
-                srv.setsockopt(SOL_BLUETOOTH, BT_SECURITY, struct.pack("BB", BT_SECURITY_LOW, 0))
-            except OSError:
-                pass
-            srv.bind((socket.BDADDR_ANY, channel))
-            srv.listen(2)
-            print(f"[bp-rfcomm] listening on Bluetooth RFCOMM channel {channel} (mac={mac or '?'}, upstream={upstream.base})", flush=True)
+            srv = bind_le_l2cap(psm)
+            print(f"[bp-bt] listening on BLE L2CAP CoC PSM 0x{psm:04x} ({psm}) (upstream={upstream.base})", flush=True)
             while True:
                 conn, peer = srv.accept()
                 threading.Thread(target=handle_client, args=(conn, peer, upstream, cereal), daemon=True).start()
         except OSError as exc:
-            print(f"[bp-rfcomm] waiting for Bluetooth adapter ({exc})", flush=True)
+            print(f"[bp-bt] waiting for BLE adapter ({exc})", flush=True)
             time.sleep(3.0)
         finally:
             if srv is not None:
@@ -417,16 +362,16 @@ def serve_tcp(port: int, upstream: UpstreamHttp, cereal: CerealFallback) -> None
 
 def self_check(upstream_url: str) -> tuple[bool, dict[str, Any]]:
     py_ok = sys.version_info >= MIN_PYTHON
-    bt_api = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM")
-    rfcomm_sock = False
-    rfcomm_err = ""
+    bt_api = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_L2CAP")
+    l2cap_sock = False
+    l2cap_err = ""
     if bt_api:
         try:
-            s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            s = socket.socket(AF_BLUETOOTH, socket.SOCK_SEQPACKET, BTPROTO_L2CAP)
             s.close()
-            rfcomm_sock = True
+            l2cap_sock = True
         except OSError as exc:
-            rfcomm_err = str(exc)
+            l2cap_err = str(exc)
     cereal_ok = False
     try:
         import importlib.util
@@ -441,14 +386,14 @@ def self_check(upstream_url: str) -> tuple[bool, dict[str, Any]]:
                 upstream_ok = resp.status == 200
         except Exception:
             upstream_ok = False
-    ok = py_ok and bt_api and (rfcomm_sock or os.environ.get("BP_ALLOW_NO_BT_SOCKET") == "1")
+    ok = py_ok and bt_api and (l2cap_sock or os.environ.get("BP_ALLOW_NO_BT_SOCKET") == "1")
     return ok, {
         "bridge_version": BRIDGE_VERSION,
         "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
         "python_ok": py_ok,
         "af_bluetooth": bt_api,
-        "rfcomm_socket_ok": rfcomm_sock,
-        "rfcomm_error": rfcomm_err,
+        "l2cap_socket_ok": l2cap_sock,
+        "l2cap_error": l2cap_err,
         "cereal_available": cereal_ok,
         "upstream_reachable": upstream_ok,
         "compatible": ok,
@@ -456,10 +401,11 @@ def self_check(upstream_url: str) -> tuple[bool, dict[str, Any]]:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="BluePilot Companion Bluetooth RFCOMM bridge")
-    p.add_argument("--channel", type=int, default=DEFAULT_CHANNEL, help="RFCOMM channel (default: 22)")
+    p = argparse.ArgumentParser(description="BluePilot Companion BLE L2CAP CoC bridge")
+    p.add_argument("--psm", type=int, default=DEFAULT_PSM, help="LE L2CAP CoC PSM (default: 128 / 0x0080)")
+    p.add_argument("--channel", type=int, default=0, help="Deprecated alias for --psm")
     p.add_argument("--upstream", default=DEFAULT_UPSTREAM, help="Local companion HTTP URL (default: http://127.0.0.1:8099)")
-    p.add_argument("--tcp", type=int, default=0, help="Bench-test over localhost TCP instead of RFCOMM")
+    p.add_argument("--tcp", type=int, default=0, help="Bench-test over localhost TCP instead of BLE L2CAP")
     p.add_argument("--version", action="store_true", help="Print bridge version and exit")
     p.add_argument("--self-check", action="store_true", help="Run JSON compatibility self-check and exit")
     args = p.parse_args()
@@ -472,12 +418,13 @@ def main() -> int:
         print(json.dumps(info, separators=(",", ":")))
         return 0 if ok else 3
 
+    psm = args.psm if args.psm >= 0x80 else DEFAULT_PSM
     upstream = UpstreamHttp(args.upstream)
     cereal = CerealFallback()
     if args.tcp:
         serve_tcp(args.tcp, upstream, cereal)
     else:
-        serve_rfcomm(args.channel, upstream, cereal)
+        serve_l2cap(psm, upstream, cereal)
     return 0
 
 

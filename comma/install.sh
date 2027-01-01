@@ -21,7 +21,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.4.3"
+INSTALLER_VERSION="0.4.4"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
@@ -30,7 +30,7 @@ SYSTEMD_DIR="${BP_SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE="bp-companion-rfcomm.service"
 REPO_REF="dev"
 SOURCE_DIR=""
-CHANNEL=22
+CHANNEL=128
 UPSTREAM="http://127.0.0.1:8099"
 
 ACTION=""          # "", "check", "install", "uninstall"
@@ -65,7 +65,7 @@ Headless & AI-agent options:
 Configuration options:
   --ref <branch|tag>      GitHub ref to fetch from when run standalone (default: dev)
   --source <dir>          Use local directory containing bp_rfcomm_bridge.py
-  --channel <1-30>        Bluetooth RFCOMM channel (default: 22)
+  --psm <128-255>         BLE L2CAP CoC PSM (default: 128 / 0x0080)
   --upstream <url>        Local companion HTTP URL (default: http://127.0.0.1:8099)
   --version               Print installer version and exit
   -h, --help              Show this help and exit
@@ -108,8 +108,8 @@ while [ $# -gt 0 ]; do
     --source)
       [ $# -ge 2 ] || { echo "Error: --source requires a directory" >&2; exit 2; }
       SOURCE_DIR="$2"; shift ;;
-    --channel)
-      [ $# -ge 2 ] || { echo "Error: --channel requires an integer" >&2; exit 2; }
+    --psm|--channel)
+      [ $# -ge 2 ] || { echo "Error: $1 requires an integer" >&2; exit 2; }
       CHANNEL="$2"; shift ;;
     --upstream)
       [ $# -ge 2 ] || { echo "Error: --upstream requires a URL" >&2; exit 2; }
@@ -121,8 +121,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-if ! echo "$CHANNEL" | grep -qE '^[0-9]+$' || [ "$CHANNEL" -lt 1 ] || [ "$CHANNEL" -gt 30 ]; then
-  echo "Error: --channel must be an integer between 1 and 30" >&2
+if ! echo "$CHANNEL" | grep -qE '^[0-9]+$' || [ "$CHANNEL" -lt 1 ] || [ "$CHANNEL" -gt 255 ]; then
+  echo "Error: --psm must be an integer between 128 and 255" >&2
   exit 2
 fi
 
@@ -259,28 +259,28 @@ if os_name != "Linux":
 if sys.version_info < (3, 8):
     errors.append(f"Python {py_ver} is too old; Python >= 3.8 is required.")
 
-# Bluetooth / RFCOMM kernel & Python support
-af_bt = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM")
-rfcomm_ok = False
-rfcomm_err = ""
+# Bluetooth LE L2CAP CoC kernel & Python support
+af_bt = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_L2CAP")
+l2cap_ok = False
+l2cap_err = ""
 if af_bt:
     try:
-        s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
         s.close()
-        rfcomm_ok = True
+        l2cap_ok = True
     except OSError as exc:
-        rfcomm_err = str(exc)
+        l2cap_err = str(exc)
 else:
-    rfcomm_err = "Python built without AF_BLUETOOTH/BTPROTO_RFCOMM"
+    l2cap_err = "Python built without AF_BLUETOOTH/BTPROTO_L2CAP"
 
 if not af_bt:
-    errors.append(f"Bluetooth RFCOMM unsupported in Python ({rfcomm_err}).")
-elif not rfcomm_ok and os.environ.get("BP_ALLOW_NO_BT_SOCKET") != "1":
-    low = rfcomm_err.lower()
+    errors.append(f"BLE L2CAP unsupported in Python ({l2cap_err}).")
+elif not l2cap_ok and os.environ.get("BP_ALLOW_NO_BT_SOCKET") != "1":
+    low = l2cap_err.lower()
     if "address family not supported" in low or "protocol not supported" in low:
-        errors.append(f"Kernel lacks Bluetooth RFCOMM support ({rfcomm_err}).")
+        errors.append(f"Kernel lacks BLE L2CAP support ({l2cap_err}).")
     else:
-        warnings.append(f"Could not open test RFCOMM socket right now ({rfcomm_err}).")
+        warnings.append(f"Could not open test BLE L2CAP socket right now ({l2cap_err}).")
 
 bt_adapter = os.path.isdir("/sys/class/bluetooth/hci0")
 bp_bt_enabled = os.path.isfile(os.path.join(bp_bt_state, "enabled"))
@@ -718,9 +718,9 @@ After=bluetooth.service btattach.service network.target
 
 [Service]
 Type=simple
-User=${BP_SERVICE_USER:-root}
+User=${BP_SERVICE_USER:-comma}
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=$PYTHON -u $DEST/bp_rfcomm_bridge.py --channel $CHANNEL --upstream $UPSTREAM
+ExecStart=$PYTHON -u $DEST/bp_rfcomm_bridge.py --psm $CHANNEL --upstream $UPSTREAM
 Restart=always
 RestartSec=3
 MemoryMax=64M

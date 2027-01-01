@@ -129,6 +129,15 @@ bool BpBle::connected() const { return isConnected; }
 bool BpBle::live() const { return isLive; }
 std::string BpBle::label() const { std::lock_guard<std::mutex> l(m); return connLabel; }
 
+bool BpBle::activePeer(std::string& macOut, uint8_t& addrTypeOut, std::string& nameOut) const {
+  std::lock_guard<std::mutex> l(m);
+  if (activeMac.empty()) return false;
+  macOut = activeMac;
+  addrTypeOut = activeAddrType;
+  nameOut = activeName;
+  return true;
+}
+
 bool BpBle::takeMenu(Json& out) {
   std::lock_guard<std::mutex> l(m);
   if (!menuDoc.known()) return false;
@@ -168,6 +177,7 @@ static const char* const BP_CHAR_UUID = "5545f277-e7ea-4370-ac1d-8e4b9bd3a650";
 
 struct ManagedDevice {
   std::string path, addr, name;
+  uint8_t addrType = 2;  // 1=public, 2=random
   bool connected = false, resolved = false;
   std::vector<std::string> uuids;
 };
@@ -242,6 +252,7 @@ static bool fetchManagedObjects(DBusConnection* bus, ManagedState& out) {
                 dbus_message_iter_next(&pe);
                 dbus_message_iter_recurse(&pe, &var);
                 if (pk && !strcmp(pk, "Address")) dev.addr = toUpper(readVariantStr(&var));
+                else if (pk && !strcmp(pk, "AddressType")) dev.addrType = readVariantStr(&var) == "public" ? 1 : 2;
                 else if (pk && !strcmp(pk, "Name")) dev.name = readVariantStr(&var);
                 else if (pk && !strcmp(pk, "Connected")) dev.connected = readVariantBool(&var);
                 else if (pk && !strcmp(pk, "ServicesResolved")) dev.resolved = readVariantBool(&var);
@@ -444,7 +455,7 @@ static bool bpReadDocument(DBusConnection* bus, const std::string& charPath, con
 
 static bool connectAndResolve(DBusConnection* bus, const std::string& wantMac, const std::string& wantService,
                               std::atomic<bool>& quit, std::string& devPathOut, std::string& charPathOut,
-                              std::string& svcUuidOut, std::string& devMacOut) {
+                              std::string& svcUuidOut, std::string& devMacOut, uint8_t* addrTypeOut = nullptr) {
   const std::string macUp = toUpper(wantMac);
   const std::string svcLo = toLower(wantService);
 
@@ -478,6 +489,7 @@ static bool connectAndResolve(DBusConnection* bus, const std::string& wantMac, c
   if (!found) return false;
   devPathOut = found->path;
   devMacOut = found->addr;
+  if (addrTypeOut) *addrTypeOut = found->addrType;
 
   if (!found->connected) {
     if (!callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) {
@@ -675,9 +687,16 @@ void BpBle::loop() {
     }
 
     std::string devPath, charPath, svcUuid, devMac;
-    if (!connectAndResolve(bus, bond.mac, bond.service, quit, devPath, charPath, svcUuid, devMac)) {
+    uint8_t devAddrType = 2;
+    if (!connectAndResolve(bus, bond.mac, bond.service, quit, devPath, charPath, svcUuid, devMac, &devAddrType)) {
       std::this_thread::sleep_for(std::chrono::seconds(2));
       continue;
+    }
+    {
+      std::lock_guard<std::mutex> l(m);
+      activeMac = devMac;
+      activeAddrType = devAddrType;
+      activeName = bond.name.empty() ? "BluePilot" : bond.name;
     }
 
     BpBytes ch;
@@ -931,6 +950,7 @@ void BpBle::loop() {
     {
       std::lock_guard<std::mutex> l(m);
       connLabel.clear();
+      activeMac.clear();
       isConnected = false;
       isLive = false;
     }

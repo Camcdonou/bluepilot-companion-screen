@@ -39,6 +39,7 @@ class BpBle {
   float silence() const;          // seconds since last live telemetry answer
   bool connected() const;         // parked or live session active
   bool live() const;              // driving session active
+  bool activePeer(std::string& macOut, uint8_t& addrTypeOut, std::string& nameOut) const;  // live BLE MAC + type (1=public, 2=random)
   std::string label() const;      // e.g. "BLE · BP-4E9B" or "BLE · BP-4E9B (Parked)" or ""
   bool takeMenu(Json& out);
   bool takeValues(Json& out);
@@ -77,6 +78,8 @@ class BpBle {
   bool freshState = false;
   double answeredAt = -1e9;
   std::string connLabel, bookmarkNote;
+  std::string activeMac, activeName;
+  uint8_t activeAddrType = 2;  // 1=BDADDR_LE_PUBLIC, 2=BDADDR_LE_RANDOM
   std::atomic<bool> isConnected{false}, isLive{false}, forgetReq{false}, bookmarkReq{false}, livePaused{false}, quit{false};
   std::atomic<int> watchEvery{10};
   std::thread worker;

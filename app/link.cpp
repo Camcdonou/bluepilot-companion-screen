@@ -29,6 +29,10 @@ bool Link::take(Json& out) {
     }
   }
   if (!wifiAlive()) {
+    std::string pMac, pName;
+    uint8_t pType = 2;
+    if (ble.activePeer(pMac, pType, pName)) rfcomm.setTarget(pMac, pType, pName);
+    else rfcomm.setTarget("", 2, "");
     if (rfcomm.take(out)) { ble.pauseLive(true); return true; }
     const bool rfOn = rfcomm.alive();
     ble.pauseLive(rfOn);

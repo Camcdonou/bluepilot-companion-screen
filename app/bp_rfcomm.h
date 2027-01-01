@@ -29,6 +29,7 @@ class BpRfcomm {
   bool takeMenu(Json& out);
   bool takeValues(Json& out);
   bool hasMenu() const { return !noMenu; }
+  void setTarget(const std::string& mac, uint8_t addrType, const std::string& name);
   void forget() { resetReq = true; }
 
  private:
@@ -37,7 +38,8 @@ class BpRfcomm {
   Reply said[PLACES];
   Json newest, menu, values;
   bool fresh = false;
-  std::string menuVer, pinToTry, peerLabel;
+  std::string menuVer, pinToTry, peerLabel, targetMac, targetName;
+  uint8_t targetAddrType = 2;
   double answeredAt = -1e9;
   std::atomic<Pin> pinIs{NO_PIN};
   std::atomic<int> every{10};
