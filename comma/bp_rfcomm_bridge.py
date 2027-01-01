@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-BRIDGE_VERSION = "0.4.4"
+BRIDGE_VERSION = "0.4.5"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -42,7 +42,9 @@ BDADDR_LE_RANDOM = 2
 SOL_BLUETOOTH = 274
 BT_SECURITY = 4
 BT_SECURITY_LOW = 1
-MAX_CHUNK = 512  # Safely under default 672-byte L2CAP CoC MTU
+BT_SNDMTU = 12
+BT_RCVMTU = 13
+MAX_CHUNK = 240  # Fits in a single BLE 5.0 247-byte LE PDU without L2CAP SDU fragmentation
 
 
 class UpstreamHttp:
@@ -260,9 +262,19 @@ class CerealFallback:
 
 
 def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal: CerealFallback) -> None:
-    print(f"[bp-rfcomm] client connected: {peer}", flush=True)
+    snd_mtu = MAX_CHUNK
+    try:
+        raw_mtu = conn.getsockopt(SOL_BLUETOOTH, BT_SNDMTU, 2)
+        mtu = struct.unpack("<H", raw_mtu)[0]
+        if mtu > 0:
+            snd_mtu = min(MAX_CHUNK, mtu)
+    except OSError:
+        pass
+    print(f"[bp-bt] client connected: {peer} chunk={snd_mtu}", flush=True)
     conn.settimeout(10.0)
     buf = b""
+    handled = 0
+    reason = "eof"
     try:
         while True:
             while b"\n" not in buf:
@@ -271,6 +283,7 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
                     return
                 buf += chunk
                 if len(buf) > 65536:
+                    reason = "rx_overflow"
                     return
             line, buf = buf.split(b"\n", 1)
             if not line.strip():
@@ -280,7 +293,8 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
                 req_id = int(req.get("id", 0))
                 op = str(req.get("op", ""))
                 body = req.get("body") if isinstance(req.get("body"), dict) else None
-            except Exception:
+            except Exception as exc:
+                print(f"[bp-bt] bad json from {peer}: {exc}", flush=True)
                 continue
 
             if op == "version":
@@ -299,13 +313,23 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
                     code, out = 404, {"error": "upstream companion_server not running"}
 
             reply = json.dumps({"id": req_id, "code": code, "body": out}, separators=(",", ":")).encode("utf-8") + b"\n"
-            for off in range(0, len(reply), MAX_CHUNK):
-                conn.sendall(reply[off:off + MAX_CHUNK])
-    except OSError:
-        pass
+            for off in range(0, len(reply), snd_mtu):
+                part = reply[off:off + snd_mtu]
+                sent = 0
+                while sent < len(part):
+                    n = conn.send(part[sent:])
+                    if n <= 0:
+                        reason = "tx_zero"
+                        return
+                    sent += n
+            handled += 1
+            if handled == 1:
+                print(f"[bp-bt] first rpc ok: op={op} code={code} bytes={len(reply)}", flush=True)
+    except OSError as exc:
+        reason = f"oserror:{exc}"
     finally:
         conn.close()
-        print(f"[bp-rfcomm] client disconnected: {peer}", flush=True)
+        print(f"[bp-bt] client disconnected: {peer} handled={handled} reason={reason}", flush=True)
 
 
 def bind_le_l2cap(psm: int) -> socket.socket:

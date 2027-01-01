@@ -21,7 +21,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.4.4"
+INSTALLER_VERSION="0.4.5"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
