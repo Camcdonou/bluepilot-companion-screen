@@ -26,33 +26,44 @@ bool Link::take(Json& out) {
     if (fresh) {
       out = std::move(newest);
       fresh = false;
+      ble.pauseLive(true);
       return true;
     }
   }
-  return !wifiAlive() && ble.takeState(out);
+  if (!wifiAlive()) {
+    if (rfcomm.take(out)) { ble.pauseLive(true); return true; }
+    const bool rfOn = rfcomm.alive();
+    ble.pauseLive(rfOn);
+    if (!rfOn && ble.takeState(out)) return true;
+  }
+  return false;
 }
-float Link::silence() const { return std::min(wifiSilence(), ble.silence()); }
+float Link::silence() const { return std::min({wifiSilence(), rfcomm.silence(), ble.silence()}); }
 std::string Link::address() const {
   if (wifiAlive()) { std::lock_guard<std::mutex> l(m); return ip; }
+  if (rfcomm.alive()) return rfcomm.label();
   if (ble.connected()) return ble.label();
   std::lock_guard<std::mutex> l(m);
   return ip;
 }
 Link::Pin Link::pin() const {
-  if (!wifiAlive() && ble.connected()) return RIGHT;
+  if (wifiAlive()) return pinIs;
+  if (rfcomm.alive()) return (Pin)rfcomm.pin();
+  if (ble.connected()) return RIGHT;
   return pinIs;
 }
 
 void Link::tryPin(const std::string& digits) {
+  rfcomm.tryPin(digits);
   std::lock_guard<std::mutex> l(m);
   pinToTry = digits;
   pinIs = digits.empty() ? NO_PIN : WAITING;
 }
 
 void Link::send(To to, int id, const std::string& fields, const std::string& digits) {
-  if (to == SETTINGS && !wifiAlive() && ble.connected()) {
-    ble.sendSetting(id, fields);
-    return;
+  if (!wifiAlive()) {
+    if (rfcomm.alive()) { rfcomm.send((BpRfcomm::To)to, id, fields, digits); return; }
+    if (to == SETTINGS && ble.connected()) { ble.sendSetting(id, fields); return; }
   }
   std::lock_guard<std::mutex> l(m);
   letter[to] = {id, fields, digits, now()};
@@ -64,6 +75,11 @@ bool Link::reply(To to, Reply& out) {
       out = std::move(said[to]); said[to] = {};
       return true;
     }
+  }
+  BpRfcomm::Reply rr;
+  if (rfcomm.reply((BpRfcomm::To)to, rr)) {
+    out = {rr.id, rr.code, std::move(rr.body)};
+    return true;
   }
   if (to == SETTINGS) {
     BpBle::WriteReply br;
@@ -82,7 +98,11 @@ bool Link::takeMenu(Json& out) {
       return true;
     }
   }
-  return !wifiAlive() && ble.takeMenu(out);
+  if (!wifiAlive()) {
+    if (rfcomm.takeMenu(out)) return true;
+    if (!rfcomm.alive() && ble.takeMenu(out)) return true;
+  }
+  return false;
 }
 bool Link::takeValues(Json& out) {
   {
@@ -92,7 +112,11 @@ bool Link::takeValues(Json& out) {
       return true;
     }
   }
-  return !wifiAlive() && ble.takeValues(out);
+  if (!wifiAlive()) {
+    if (rfcomm.takeValues(out)) return true;
+    if (!rfcomm.alive() && ble.takeValues(out)) return true;
+  }
+  return false;
 }
 
 static std::string get(const std::string& ip, const char* path) { return std::string("GET ") + path + " HTTP/1.0\r\nHost: " + ip + "\r\n\r\n"; }

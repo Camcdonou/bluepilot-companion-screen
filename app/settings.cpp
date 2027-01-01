@@ -260,13 +260,15 @@ void Settings::debug(Canvas& c, const Drive& d, const History& h, const Health& 
   char hot[16]; if (hp.lowNow()) snprintf(hot, sizeof hot, "Low power"); else if (hp.hot <= 0) snprintf(hot, sizeof hot, "\u2013"); else snprintf(hot, sizeof hot, "%.0f\u00b0C", hp.hot);
   const std::string net = (hp.wifi == "home" ? "Home: " : hp.wifi == "hotspot" ? "Hotspot: " : "") + hp.wifiSays;
   const bool demo = d.mode == Drive::DEMO, live = d.mode == Drive::LIVE;
+  const bool bleConn = hp.comma.rfind("BLE", 0) == 0, rfConn = hp.comma.rfind("RFCOMM", 0) == 0;
   const char* none = demo ? "Demo" : "\u2013";
+  const std::string btText = hp.bt == "paired" ? ("Paired: " + hp.btSays) : hp.bt == "ready" ? "Ready" : hp.btSays;
   const struct { const char *name, *says; Rgb c; } link[6] = {
       {"Truck", live ? "Talking" : none, live ? GREEN : FAINT},
-      {"Adapter", live ? "Plugged in" : d.answers && !demo ? "Check it" : none, live ? GREEN : d.answers && !demo ? RED : FAINT},
-      {"A-ICBM", live ? d.off ? "Turned off" : d.paused ? "Paused" : "Running" : d.answers && !demo ? "Not running" : none, live ? d.off || d.paused ? AMBER : GREEN : d.answers && !demo ? RED : FAINT},
-      {"Comma", demo ? "Demo" : d.answers ? hp.comma.c_str() : "Not found", demo ? FAINT : d.answers ? GREEN : AMBER},
-      {"Wi-Fi", net.c_str(), hp.wifi == "off" ? RED : hp.wifiSays == "Ready" || hp.wifiSays == "Connected" ? GREEN : AMBER},
+      {"Adapter", live && !d.nativeOnly ? "Plugged in" : live && d.nativeOnly ? "BLE native" : d.answers && !demo ? "Check it" : none, live ? (d.nativeOnly ? TEAL : GREEN) : d.answers && !demo ? RED : FAINT},
+      {"A-ICBM", live && d.nativeOnly ? "Add-on off" : live ? (d.off ? "Turned off" : d.paused ? "Paused" : "Running") : d.answers && !demo ? "Not running" : none, live && d.nativeOnly ? FAINT : live ? (d.off || d.paused ? AMBER : GREEN) : d.answers && !demo ? RED : FAINT},
+      {"Comma", demo ? "Demo" : d.answers || bleConn || rfConn ? hp.comma.c_str() : "Not found", demo ? FAINT : (d.answers || bleConn || rfConn) ? GREEN : AMBER},
+      {hp.bt == "paired" ? "Bluetooth" : "Wi-Fi", hp.bt == "paired" ? btText.c_str() : net.c_str(), hp.bt == "paired" ? GREEN : hp.wifi == "off" ? RED : hp.wifiSays == "Ready" || hp.wifiSays == "Connected" ? GREEN : AMBER},
       {deviceName.c_str(), hot, hp.hot > 80 || hp.lowNow() ? RED : hp.hot > 70 ? AMBER : GREEN}};
   for (int i = 0; i < 6; i++) {
     const float x = LEFT_ + i * (w + 22);
@@ -284,7 +286,8 @@ void Settings::debug(Canvas& c, const Drive& d, const History& h, const Health& 
   say(1, "Comma's address", hp.comma.empty() ? "\u2013" : hp.comma.c_str());
   if (hp.signal) num(2, "Wi-Fi signal", "%s, %d dBm", signalWord(hp.signal), hp.signal); else say(2, "Wi-Fi signal", "\u2013");
   static const char* const pins[] = {"Not entered", "Saved", "Correct", "Wrong", "Try in a minute", "Off on comma"};
-  say(3, "Control PIN", pins[hp.pin], hp.pin == Link::RIGHT ? GREEN : hp.pin == Link::WRONG ? RED : WHITE);
+  if (bleConn) say(3, "Control PIN", "Bonded (BLE)", GREEN);
+  else say(3, "Control PIN", pins[hp.pin], hp.pin == Link::RIGHT ? GREEN : hp.pin == Link::WRONG ? RED : WHITE);
   num(4, "Driven", "%.1f miles", h.miles); num(5, "Curves slowed for", "%d", h.curves); num(6, "Cars slowed for", "%d", h.cars); num(7, "Night", "%.0f%%", d.night * 100);
   num(8, "Pictures", "%.0f a second", hp.fps); num(9, "Drawing one takes", "%.1f ms", hp.drawMs);
   if (hp.touchX < 0) say(10, "Last touch", "\u2013"); else num(10, "Last touch", "%d across, %d down", hp.touchX, hp.touchY);

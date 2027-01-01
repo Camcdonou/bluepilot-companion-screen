@@ -4,7 +4,7 @@ TINA_APP_SITE_METHOD = local
 TINA_APP_DEPENDENCIES = libdrm host-pkgconf dbus libsodium openssl
 
 # shot.cpp is left out: it is for checking pictures without a screen
-TINA_APP_SOURCES = main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp setup.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp bp_crypto.cpp bp_ble.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp
+TINA_APP_SOURCES = main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp setup.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp bp_crypto.cpp bp_ble.cpp bp_rfcomm.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp
 
 # -fno-finite-math-only: a reading that isn't known is NAN, and without it the compiler takes every number for a real one
 TINA_APP_CXXFLAGS = $(TARGET_CXXFLAGS) -std=c++20 -O3 -ffast-math -fno-finite-math-only -DBP_BLE_ENABLED -Wall -Wextra

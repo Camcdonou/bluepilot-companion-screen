@@ -38,6 +38,7 @@ struct Drive {
   enum Mode { LOOKING, LIVE, LOST, DEMO } mode = LOOKING;  // LOST: it was there a moment ago
   float away = 0;                // seconds since the comma last answered, or since the start
   bool answers = false;          // the comma does, whether A-ICBM runs or not
+  bool nativeOnly = false;       // true when receiving stock BluePilot 8 BLE only (no optional add-on)
   bool numbers() const { return mode == LIVE || mode == DEMO; }  // otherwise nothing on the screen may look like one
 
   float mph = 0, limit = 0;      // limit 0: not known

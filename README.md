@@ -1,47 +1,65 @@
-# BluePilot companion screen
+# BluePilot Companion Screen
 
-Tiny Tina, a touch strip for a truck with a comma that runs BluePilot 8 and A-ICBM. A hobby project of its own: not made
-or checked by BluePilot, comma or Ford. The comma's side of it (`companion_server.py`) isn't in here; without it there is the demo.
+An open-source, fast-booting Raspberry Pi 4 + Waveshare 11.9" (320 × 1480) touch strip companion display for comma devices running **BluePilot 8**. A hobby project of its own: not made or checked by BluePilot, comma, or Ford.
 
-It is a tiny Linux made for one job: get a picture on the screen as soon as the truck
-turns on. It is built with [Buildroot](https://buildroot.org) 2026.11 and holds
-only the screen, touch, Wi-Fi, SSH and Tiny Tina.
+It is a tiny read-only Linux image built with [Buildroot](https://buildroot.org) 2026.11 designed to do one job: put a crisp 58 FPS companion display on screen as soon as your vehicle powers on (~10 s power-to-picture, including the BluePilot boot animation).
 
-It runs a Waveshare 11.9" touch strip (320 x 1480). Power to picture takes about
-10 seconds; the Pi itself uses 4 of them before anything of ours starts.
+## Two ways to connect (both keep Wi-Fi free!)
 
-The app starts at power-on and finds the comma by itself. It shows what the
-comma says, and with the comma's PIN (menu, Setup, Control PIN) its keys change
-A-ICBM's speed, AUTO and pause, and the menu changes the comma's own settings.
+| Mode | Comma setup | What works |
+|---|---|---|
+| **Tier 1 — Native BluePilot 8 Bluetooth LE** *(default)* | **Zero install** — just open BluePilot *Settings → Companion → Pair* and enter the 6-digit code on the Pi | 10 Hz live driving HUD (speed, cruise, path/lanes, lead car, hybrid battery), full parked & driving comma settings, drive bookmarking. Both comma and Pi stay on normal Wi-Fi. |
+| **Tier 2 — Optional Comma Add-on (Bluetooth RFCOMM)** | **1-line install** (`comma/install.sh`, lives outside `/data/openpilot`) | Everything in Tier 1 **plus** GPS for the Pi's offline OpenStreetMap view, speed limits, blind-spot/steering/reverse cues, and bridges `companion_server.py` (A-ICBM live controls & vehicle CAN gauges) over Bluetooth RFCOMM channel 22. |
+| **Wi-Fi fallback** | Shared home Wi-Fi or Pi 5 GHz hotspot | Existing HTTP `:8099` + UDP beacon `:48511` protocol continues to work automatically alongside Bluetooth. |
+
+### Pairing over Native BluePilot 8 Bluetooth (Tier 1)
+1. On your comma (BluePilot 8): open **Settings → Companion**, turn **Bluetooth** and **Live view while driving** ON, then tap **Pair** to display `BP-XXXX` and a 6-digit code.
+2. On the Pi screen: open **Menu → Setup → Bluetooth**, tap **Scan**, tap **`BP-XXXX`**, and enter the 6-digit code.
+3. Done! Once paired, the Pi automatically prefers **Home Wi-Fi** on boot (so OTA updates happen in your driveway while Bluetooth handles the comma link).
+
+### Optional Comma Add-on for Offline Map & Full Controls (Tier 2)
+On your comma over SSH (never modifies `/data/openpilot`, survives BluePilot updates):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash
+```
+
+To remove it cleanly at any time:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash -s -- --uninstall
+```
 
 ## What is on the card
 
 | Part | What it is |
 |---|---|
-| 1 `TINA` | Start-up files and `wifi.txt`, readable on a Mac |
-| 2 and 3 | Two copies of the system, a and b. Read-only, so losing power can't hurt them |
-| 4 `data` | The only part it writes to: SSH's identity, the Wi-Fi names and, later, settings |
+| 1 `TINA` | Start-up files and `wifi.txt`, readable on a Mac or PC |
+| 2 and 3 | Two copies of the system, `a` and `b`. Read-only SquashFS, so power cuts never corrupt the card |
+| 4 `data` | Persistent storage: settings, device name, Bluetooth bond, Wi-Fi credentials, SSH keys, offline map |
 
-Who may log in over SSH, the Wi-Fi and the PIN are only ever in `data`: every card gets the same system.
+No personal Wi-Fi passwords, hotspot credentials, PINs, or SSH keys are ever baked into the system image — everything is configured on-device through **Setup** or in `data`.
 
 ## Quick start (flashing a release)
 
-To try Tiny Tina on a Raspberry Pi 4 and Waveshare 11.9" touch strip without building from source:
+To run BluePilot Companion Screen on a Raspberry Pi 4 and Waveshare 11.9" touch strip without building from source:
 
 - [ ] **1. Download `new-card.img.gz`** from [GitHub Releases](https://github.com/Camcdonou/bluepilot-companion-screen/releases).
 - [ ] **2. Flash it to a microSD card** using Raspberry Pi Imager (*Use custom*) or Balena Etcher (no need to unzip first).
-- [ ] **3. Set up Wi-Fi and SSH on the `TINA` boot partition** (re-insert the card so it mounts on your computer):
-  - Open `wifi.txt` and enter your home Wi-Fi after `name=` and `password=`.
-  - Copy your SSH public key (e.g. `~/.ssh/id_ed25519.pub`) onto `TINA` as `ssh.pub` *(optional, needed for SSH)*.
-  - Eject the card safely.
-- [ ] **4. Boot and test**: put the card in the Pi 4 and power it on (~10 s to picture). With no hotspot saved yet, it automatically joins your home Wi-Fi from `wifi.txt`.
-  - Go to **Settings → Setup → Demo drive → On** to try every screen without a comma.
-  - Go to **Settings → Setup → Updates** to switch between **Stable** and **Dev** and test OTA updates.
-- [ ] **5. Optional setup over SSH** (`ssh root@tiny-tina.local`):
-  - **Hotspot**: create `/data/wifi/hotspot` with `name=` and `password=` (see [Wi-Fi](#wi-fi)).
-  - **Backlight dimmer**: calibrate GPIO18 with `tina-lamp try 40` and `tina-lamp keep <dimmest> <brightest>`.
-  - **Offline map**: pack a state extract with `map/pack.cpp` and copy it to `/data/tina/map`.
-  - **Pi EEPROM**: hide boot text and save ~1 s (see [The Pi's startup chip](#the-pis-startup-chip)).
+- [ ] **3. Optional boot-partition setup** (re-insert the card so `TINA` mounts on your computer):
+  - Open `wifi.txt` to pre-fill your home Wi-Fi (`name=` and `password=`), or configure Wi-Fi directly on the touch screen.
+  - Copy your SSH public key (e.g. `~/.ssh/id_ed25519.pub`) onto `TINA` as `ssh.pub` *(optional, for SSH)*.
+  - Eject safely.
+- [ ] **4. Boot and set up on-screen** (~10 s to picture):
+  - **Setup → Wi-Fi:** Switch to Home mode, scan & join home Wi-Fi (or disconnect/forget/switch networks anytime, or configure your own Hotspot SSID & password).
+  - **Setup → Bluetooth:** Scan and pair with your BluePilot 8 comma using the 6-digit code.
+  - **Setup → Device:** Set your custom device name (updates `.local` hostname live), fuel tank size (or EV/Off), and startup animation toggle.
+  - **Setup → Updates:** Switch between **Stable** and **Dev** channels with size, live download speed, and confirmation before installing.
+  - **Setup → Demo drive:** Try every screen without a comma connected.
+- [ ] **5. Optional setup over SSH** (`ssh root@bluepilot.local`):
+  - **Backlight dimmer:** calibrate GPIO18 with `tina-lamp try 40` and `tina-lamp keep <dimmest> <brightest>`.
+  - **Offline map:** pack a state extract with `map/pack.cpp` and copy it to `/data/tina/map`.
+  - **Pi EEPROM:** hide boot text and save ~1 s (see [The Pi's startup chip](#the-pis-startup-chip)).
 
 ## The app
 

@@ -117,6 +117,7 @@ void Settings::syncBt(const Health& hp) {
   btState = hp.bt;
   btSays = hp.btSays;
   btAddr = hp.btAddr;
+  btLive = hp.btLive;
   if (hp.btScanNews != btScanNews) {
     btScanNews = hp.btScanNews;
     btScan = hp.btScan;
@@ -383,7 +384,7 @@ void Settings::tapWifiHub(float x, float y) {
 }
 
 // ===== Bluetooth Hub =====
-static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_FORGET{1270, 126, 168, 64, 12};
+static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_BOOKMARK{1064, 126, 194, 64, 12}, BT_FORGET{1270, 126, 168, 64, 12};
 
 void Settings::drawBtHub(Canvas& c) const {
   c.box(584, 4, 888, 312, 18, PANEL);
@@ -402,9 +403,13 @@ void Settings::drawBtHub(Canvas& c) const {
     c.text(1030, 184, "Exchanging SPAKE2 key with BluePilot over BLE.", 18, SOFT, false);
   } else if (btState == "paired") {
     c.box(602, 84, 856, 156, 14, CARD);
-    fit(c, 624, 122, "Paired: " + btSays, 28, 620, GREEN, true, LEFT, 0.7f);
-    c.text(624, 160, "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
+    fit(c, 624, 122, "Paired: " + btSays, 28, btLive ? 420 : 620, GREEN, true, LEFT, 0.7f);
+    c.text(624, 160, btLive ? "Live BluePilot 8 driving session active." : "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
     c.text(624, 194, "Both your comma and screen can stay on normal Wi-Fi.", 18, FAINT, false, LEFT);
+    if (btLive) {
+      c.box(BT_BOOKMARK.x, BT_BOOKMARK.y, BT_BOOKMARK.w, BT_BOOKMARK.h, BT_BOOKMARK.r, TEAL);
+      c.text(BT_BOOKMARK.x + BT_BOOKMARK.w / 2, BT_BOOKMARK.y + BT_BOOKMARK.h / 2, "Bookmark", 22, BLACK);
+    }
     c.box(BT_FORGET.x, BT_FORGET.y, BT_FORGET.w, BT_FORGET.h, BT_FORGET.r, KEY);
     c.text(BT_FORGET.x + BT_FORGET.w / 2, BT_FORGET.y + BT_FORGET.h / 2, "Forget", 22, AMBER);
   } else if (btState == "off") {
@@ -463,6 +468,7 @@ bool Settings::btHubButton(float x, float y, Box& b) const {
   if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
   if (btPairState == BpBle::PAIR_WORKING) return false;
   if (btState == "paired") {
+    if (btLive && in(BT_BOOKMARK, x, y)) { b = BT_BOOKMARK; return true; }
     if (in(BT_FORGET, x, y)) { b = BT_FORGET; return true; }
     return false;
   }
@@ -482,6 +488,11 @@ void Settings::tapBtHub(float x, float y) {
   if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
   if (btPairState == BpBle::PAIR_WORKING) return;
   if (btState == "paired") {
+    if (btLive && in(BT_BOOKMARK, x, y)) {
+      btBookmarkAsked = true;
+      note = "Bookmarking drive moment\u2026";
+      return;
+    }
     if (in(BT_FORGET, x, y)) {
       btForgetAsked = true;
       btState = "ready";

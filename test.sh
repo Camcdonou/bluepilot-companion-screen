@@ -182,4 +182,42 @@ Device 02:00:4E:E5:9E:B3 BP-4E9B'
 bt_out=$(printf '%s\n' "$bt_in" | "$here/board/overlay/usr/sbin/tina-bt" scan-parse)
 ok "tina-bt prioritizes BP-XXXX and drops nameless MACs" '[ "$(printf "%s\n" "$bt_out" | wc -l | tr -d " ")" = "3" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 1p)" = "$(printf "2\t02:00:4E:E5:9E:B3\tBP-4E9B")" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 2p)" = "$(printf "1\t02:00:11:22:33:44\tBluePilot")" ]'
 ok "tina-bt forget clears saved bond" 'printf "name=BP-4E9B\n" > "$t/bond"; mkdir -p "$t/hci0"; BT_STATE="$t/bt-state" BT_BOND="$t/bond" BT_HCI="$t/hci0" "$here/board/overlay/usr/sbin/tina-bt" forget && [ ! -e "$t/bond" ] && [ "$(cat "$t/bt-state")" = "ready Ready" ]'
+
+# --- comma/bp_rfcomm_bridge.py: JSON-RPC bridge & standalone fallback ---
+ok "comma RFCOMM bridge forwards HTTP and falls back cleanly" 'python3 - "$here/comma/bp_rfcomm_bridge.py" << "PY"
+import http.server, json, socket, subprocess, sys, threading, time
+
+class MockSrv(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"state": {"v_mph": 42.5}, "age_s": 0.1}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0); req = json.loads(self.rfile.read(n))
+        body = json.dumps({"error": "nothing to change"} if "paused" not in req else {"seq": 1}).encode()
+        self.send_response(400 if "paused" not in req else 202); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *_a): pass
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), MockSrv)
+http_port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+s = socket.socket(); s.bind(("127.0.0.1", 0)); tcp_port = s.getsockname()[1]; s.close()
+proc = subprocess.Popen([sys.executable, sys.argv[1], "--tcp", str(tcp_port), "--upstream", f"http://127.0.0.1:{http_port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    c = None
+    for _ in range(30):
+        try: c = socket.create_connection(("127.0.0.1", tcp_port), timeout=1); break
+        except OSError: time.sleep(0.05)
+    assert c is not None
+    c.sendall(b"{\"id\":1,\"op\":\"state\"}\n")
+    r1 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r1["id"] == 1 and r1["code"] == 200 and r1["body"]["state"]["v_mph"] == 42.5
+    c.sendall(b"{\"id\":2,\"op\":\"control\",\"body\":{\"pin\":\"1234\"}}\n")
+    r2 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
+    c.close()
+finally:
+    proc.terminate(); proc.wait(timeout=3); srv.shutdown()
+PY'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

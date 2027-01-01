@@ -22,6 +22,8 @@ int main(int n, char** v) {
   health.bt = getenv("BT_PAIRED") ? "paired" : "ready";
   health.btSays = getenv("BT_PAIRED") ? getenv("BT_PAIRED") : "Ready";
   health.btAddr = "DC:A6:32:1A:2B:3C";
+  health.btLive = getenv("BT_LIVE") != nullptr;
+  if (getenv("BT_PAIRED")) health.comma = std::string("BLE \u00b7 ") + getenv("BT_PAIRED") + (health.btLive ? "" : " (Parked)");
   if (getenv("BT_DEMO")) {
     health.btScan = {{"02:00:4E:E5:9E:B3", "BP-4E9B", 2}, {"02:00:AA:11:22:33", "BluePilot", 1}, {"6C:4A:85:10:22:99", "Ford SYNC", 0}};
     health.btScanNews = 1;

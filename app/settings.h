@@ -71,6 +71,7 @@ struct Health : Pi {  // and about Tina, for Debug
   std::string version = "desk build";
   int btPairState = 0, btPairSeq = 0;  // BpBle::PairState
   std::string btPairMsg;
+  bool btLive = false;
 };
 
 const char* pinProblem(Link::Pin pin);  // why the comma would take nothing now, or nullptr
@@ -106,6 +107,7 @@ class Settings {
   std::string wifiForgetSsid;          // empty = forget all saved home networks
   bool btScanAsked = false;            // run tina-bt scan
   bool btForgetAsked = false;          // run tina-bt forget
+  bool btBookmarkAsked = false;        // send native BP8 bookmark (op 12)
   bool btPairAsked = false;            // pair native BP8 BLE with 6-digit code
   std::string btPairMac, btPairName, btPairCode;
   bool nameChanged = false;            // deviceName changed; apply hostname live
@@ -220,6 +222,7 @@ class Settings {
   int btPage = 0;
   int btPairState = 0, btPairSeq = 0;
   std::string btPairMsg;
+  bool btLive = false;
   std::string btTargetMac, btTargetName;
   int keyTarget = KEY_NAME, keyLayer = 0, keyMin = 1, keyMax = 32;  // keyLayer: 0 lower, 1 upper, 2 nums, 3 syms
   std::string keyTitle, keyAction;
