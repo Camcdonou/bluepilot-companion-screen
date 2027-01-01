@@ -20,6 +20,7 @@ class BpRfcomm {
   bool take(Json& out);
   float silence() const;
   bool alive() const { return silence() < 3.0f; }
+  bool connected() const { return sockOpen.load(); }
   std::string label() const;
   void tryPin(const std::string& digits);
   Pin pin() const { return pinIs; }
@@ -43,7 +44,7 @@ class BpRfcomm {
   double answeredAt = -1e9;
   std::atomic<Pin> pinIs{NO_PIN};
   std::atomic<int> every{10};
-  std::atomic<bool> noMenu{false}, resetReq{false}, quit{false};
+  std::atomic<bool> noMenu{false}, resetReq{false}, wakeReq{false}, sockOpen{false}, quit{false};
   mutable std::mutex m;
   std::thread worker;
 };

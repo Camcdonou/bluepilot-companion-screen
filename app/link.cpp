@@ -34,9 +34,9 @@ bool Link::take(Json& out) {
     if (ble.activePeer(pMac, pType, pName)) rfcomm.setTarget(pMac, pType, pName);
     else rfcomm.setTarget("", 2, "");
     if (rfcomm.take(out)) { ble.pauseLive(true); return true; }
-    const bool rfOn = rfcomm.alive();
+    const bool rfOn = rfcomm.connected();
     ble.pauseLive(rfOn);
-    if (!rfOn && ble.takeState(out)) return true;
+    if (!rfOn && !rfcomm.alive() && ble.takeState(out)) return true;
   }
   return false;
 }

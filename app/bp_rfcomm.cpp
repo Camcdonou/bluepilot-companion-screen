@@ -85,9 +85,11 @@ bool BpRfcomm::takeValues(Json& out) {
 
 void BpRfcomm::setTarget(const std::string& mac, uint8_t addrType, const std::string& name) {
   std::lock_guard<std::mutex> l(m);
+  const bool changed = !mac.empty() && mac != targetMac;
   targetMac = mac;
   targetAddrType = addrType ? addrType : 2;
   if (!name.empty()) targetName = name;
+  if (changed) wakeReq = true;
 }
 
 #ifndef BP_BLE_ENABLED
@@ -198,6 +200,7 @@ void BpRfcomm::loop() {
   int reqId = 0;
   while (!quit) {
     resetReq = false;
+    wakeReq = false;
     std::string mac, name = "BluePilot";
     uint8_t addrType = 2;
     if (const char* envMac = getenv("BP_RFCOMM_MAC")) {
@@ -216,12 +219,13 @@ void BpRfcomm::loop() {
     int fd = l2capConnect(mac, addrType, 3.0);
     if (fd < 0) fd = l2capConnect(mac, addrType == 2 ? 1 : 2, 2.0);
     if (fd < 0) {
-      // Optional add-on not installed or comma asleep — quiet backoff
-      for (int i = 0; i < 80 && !quit && !resetReq; i++)
+      // Optional add-on not installed or comma asleep — quiet backoff (wakes early if BLE connects to a new MAC)
+      for (int i = 0; i < 80 && !quit && !resetReq && !wakeReq; i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       continue;
     }
 
+    sockOpen = true;
     {
       std::lock_guard<std::mutex> l(m);
       peerLabel = "BT+ \u00b7 " + name;
@@ -347,11 +351,13 @@ void BpRfcomm::loop() {
     }
 
     close(fd);
+    sockOpen = false;
     {
       std::lock_guard<std::mutex> l(m);
       peerLabel.clear();
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    for (int i = 0; i < 15 && !quit && !resetReq && !wakeReq; i++)
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 }
 #endif

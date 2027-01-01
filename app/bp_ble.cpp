@@ -410,7 +410,12 @@ static bool gattWrite(DBusConnection* bus, const std::string& charPath, const Bp
   DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, msg, 5000, &err);
   dbus_message_unref(msg);
   if (!rep || dbus_error_is_set(&err)) {
-    if (errOut && err.message) *errOut = err.message;
+    if (errOut) {
+      std::string msg;
+      if (err.name) msg += err.name;
+      if (err.message) { if (!msg.empty()) msg += ": "; msg += err.message; }
+      *errOut = std::move(msg);
+    }
     if (dbus_error_is_set(&err)) dbus_error_free(&err);
     if (rep) dbus_message_unref(rep);
     return false;
@@ -433,7 +438,12 @@ static bool gattRead(DBusConnection* bus, const std::string& charPath, BpBytes& 
   DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, msg, 5000, &err);
   dbus_message_unref(msg);
   if (!rep || dbus_error_is_set(&err)) {
-    if (errOut && err.message) *errOut = err.message;
+    if (errOut) {
+      std::string msg;
+      if (err.name) msg += err.name;
+      if (err.message) { if (!msg.empty()) msg += ": "; msg += err.message; }
+      *errOut = std::move(msg);
+    }
     if (dbus_error_is_set(&err)) dbus_error_free(&err);
     if (rep) dbus_message_unref(rep);
     return false;
@@ -454,10 +464,11 @@ static bool bpExchange(DBusConnection* bus, const std::string& charPath, const B
                        uint32_t& seq, uint8_t op, uint32_t arg, const BpBytes& extra, BpBytes& plainOut) {
   const uint32_t nextSeq = seq + 1;
   if (!gattWrite(bus, charPath, cipher.sealCommand(nextSeq, op, arg, extra))) return false;
+  // Comma accepts nextSeq and advances self._sequence inside WriteValue, even if ReadValue later times out
+  seq = nextSeq;
   BpBytes ct;
   if (!gattRead(bus, charPath, ct)) return false;
   if (!cipher.openReply(nextSeq, ct, plainOut)) return false;
-  seq = nextSeq;
   return true;
 }
 
@@ -549,6 +560,7 @@ static bool connectAndResolve(DBusConnection* bus, const std::string& wantMac, c
       if (!found) return false;
       devPathOut = found->path;
       devMacOut = found->addr;
+      if (addrTypeOut) *addrTypeOut = found->addrType;
       if (!found->connected && !callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) return false;
     }
   }
@@ -724,25 +736,9 @@ void BpBle::loop() {
       std::this_thread::sleep_for(std::chrono::seconds(2));
       continue;
     }
-    {
-      std::lock_guard<std::mutex> l(m);
-      activeMac = devMac;
-      activeAddrType = devAddrType;
-      activeName = bond.name.empty() ? "BluePilot" : bond.name;
-    }
 
-    if (livePaused) {
-      while (livePaused && !quit && !forgetReq) {
-        {
-          std::lock_guard<std::mutex> l(m);
-          if (pairReq.pending) break;
-        }
-        if (!deviceStillConnected(bus, devPath)) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-      }
-      continue;
-    }
-
+    // Complete the quick 2-packet BP8 auth handshake BEFORE exposing activeMac to Tier 2 L2CAP,
+    // so L2CAP never collides with challenge/proof/hello or triggers premature Disconnect.
     BpBytes ch;
     if (!gattRead(bus, charPath, ch) || (ch.size() != 16 && ch.size() != 17)) {
       if (!livePaused) callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
@@ -764,34 +760,58 @@ void BpBle::loop() {
     std::unordered_map<std::string, BpSettingMeta> handles;
     {
       std::lock_guard<std::mutex> l(m);
+      activeMac = devMac;
+      activeAddrType = devAddrType;
+      activeName = bond.name.empty() ? "BluePilot" : bond.name;
       connLabel = "BLE \u00b7 " + bond.name + (driving ? "" : " (Parked)");
       isConnected = true;
       isLive = driving;
     }
     printf("bp-ble: %s session open (%s)\n", driving ? "driving" : "parked", bond.name.c_str());
 
+    // Give Tier 2 BLE L2CAP CoC a brief head-start to attach on this ACL before bulk GATT traffic begins
+    for (int i = 0; i < 12 && !livePaused && !quit && !forgetReq; i++)
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    auto sendKeepAlive = [&](double& nextKeepAlive) {
+      std::string err;
+      if (gattWrite(bus, charPath, cipher.sealCommand(seq + 1, 0, 0, {}), &err)) {
+        seq++;
+        nextKeepAlive = monoNow() + 45.0;
+        printf("bp-ble: keepalive ok seq=%u\n", seq);
+      } else {
+        // If comma processed seq+1 before a local timeout or seq drifted, advance and retry soon
+        if (err.find("NotPermitted") != std::string::npos || err.find("Timeout") != std::string::npos) seq++;
+        nextKeepAlive = monoNow() + 5.0;
+        printf("bp-ble: keepalive retry seq=%u err=%s\n", seq, err.c_str());
+      }
+    };
+
     if (driving) {
       // Driving live session (live.py): ping, fetch onroad settings, poll op 1 at 10 Hz
       BpBytes pingPlain;
       Json pingJson;
       bool liveEnabled = false;
-      if (bpExchange(bus, charPath, cipher, seq, 0, 0, {}, pingPlain) &&
-          Json::parse(std::string((const char*)pingPlain.data(), pingPlain.size()), pingJson)) {
-        liveEnabled = pingJson["livePreview"].yes(false);
-      }
+      bool liveSettingsLoaded = false;
 
       auto loadLiveSettings = [&]() {
+        if (livePaused) return;
         Json doc, menu, vals;
         if (bpReadDocument(bus, charPath, cipher, seq, 5, 0, 7, doc) &&
             bpOnroadSettingsToMenuJson(doc, menu, vals, handles)) {
+          liveSettingsLoaded = true;
           std::lock_guard<std::mutex> l(m);
           menuDoc = std::move(menu);
           valuesDoc = std::move(vals);
         }
       };
-      if (liveEnabled) loadLiveSettings();
+      if (!livePaused && bpExchange(bus, charPath, cipher, seq, 0, 0, {}, pingPlain) &&
+          Json::parse(std::string((const char*)pingPlain.data(), pingPlain.size()), pingJson)) {
+        liveEnabled = pingJson["livePreview"].yes(false);
+        if (liveEnabled) loadLiveSettings();
+      }
 
-      double nextSnap = 0, nextPing = monoNow() + 3.0, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 60.0;
+      double nextSnap = 0, nextPing = monoNow() + 3.0, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 45.0;
       while (!quit && !forgetReq) {
         {
           std::lock_guard<std::mutex> l(m);
@@ -799,24 +819,31 @@ void BpBle::loop() {
         }
         // When Tier 2 BLE L2CAP CoC is actively streaming on this ACL, do not poll GATT at 10 Hz
         // and never break/disconnect on a GATT error. Watch local Connected state every 2 s, and
-        // send a single fire-and-forget op 0 write every 60 s to keep BP8's 180 s IDLE_SECONDS alive.
+        // send a single op 0 WriteValue every 45 s to keep BP8's 180 s IDLE_SECONDS alive.
         if (livePaused) {
           const double t = monoNow();
           if (t >= nextLinkCheck) {
             nextLinkCheck = t + 2.0;
             if (!deviceStillConnected(bus, devPath)) break;
           }
-          if (t >= nextKeepAlive) {
-            nextKeepAlive = t + 60.0;
-            if (gattWrite(bus, charPath, cipher.sealCommand(seq + 1, 0, 0, {}))) {
-              seq++;
-              BpBytes ignored;
-              gattRead(bus, charPath, ignored);  // best-effort; never fail/disconnect on STALE_MS
+          if (bookmarkReq.exchange(false)) {
+            BpBytes bmPlain;
+            Json bmJson;
+            std::string msg = "Could not bookmark right now";
+            if (bpExchange(bus, charPath, cipher, seq, 12, 0, {}, bmPlain) &&
+                Json::parse(std::string((const char*)bmPlain.data(), bmPlain.size()), bmJson)) {
+              if (bmJson["ok"].yes(false)) msg = "Drive moment bookmarked";
+              else if (!bmJson["error"].text.empty()) msg = bmJson["error"].text;
             }
+            std::lock_guard<std::mutex> l(m);
+            bookmarkNote = msg;
+            nextKeepAlive = t + 45.0;
           }
+          if (t >= nextKeepAlive) sendKeepAlive(nextKeepAlive);
           std::this_thread::sleep_for(std::chrono::milliseconds(150));
           continue;
         }
+        if (liveEnabled && !liveSettingsLoaded) loadLiveSettings();
         // Pending setting write while driving
         WriteReq wr;
         {
@@ -876,7 +903,10 @@ void BpBle::loop() {
         if (!liveEnabled) {
           if (t >= nextPing) {
             nextPing = t + 3.0;
-            if (!bpExchange(bus, charPath, cipher, seq, 0, 0, {}, pingPlain)) break;
+            if (!bpExchange(bus, charPath, cipher, seq, 0, 0, {}, pingPlain)) {
+              if (livePaused) continue;
+              break;
+            }
             if (Json::parse(std::string((const char*)pingPlain.data(), pingPlain.size()), pingJson) && pingJson["livePreview"].yes(false)) {
               liveEnabled = true;
               loadLiveSettings();
@@ -889,7 +919,10 @@ void BpBle::loop() {
         if (t >= nextSnap) {
           nextSnap = t + 0.1;  // 10 Hz (> 75 ms BP8 guard)
           BpBytes snapPlain;
-          if (!bpExchange(bus, charPath, cipher, seq, 1, 0, {}, snapPlain)) break;
+          if (!bpExchange(bus, charPath, cipher, seq, 1, 0, {}, snapPlain)) {
+            if (livePaused) continue;
+            break;
+          }
           Json snap, state;
           if (Json::parse(std::string((const char*)snapPlain.data(), snapPlain.size()), snap) &&
               bpLiveSnapshotToDriveJson(snap, state)) {
@@ -931,7 +964,7 @@ void BpBle::loop() {
       };
 
       bool ok = livePaused ? true : loadParkedCatalog();
-      double nextRefresh = monoNow() + watchEvery, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 60.0;
+      double nextRefresh = monoNow() + watchEvery, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 45.0;
       while (ok && !quit && !forgetReq) {
         {
           std::lock_guard<std::mutex> l(m);
@@ -943,18 +976,27 @@ void BpBle::loop() {
             nextLinkCheck = t + 2.0;
             if (!deviceStillConnected(bus, devPath)) break;
           }
-          if (t >= nextKeepAlive) {
-            nextKeepAlive = t + 60.0;
-            if (gattWrite(bus, charPath, cipher.sealCommand(seq + 1, 0, 0, {}))) {
-              seq++;
-              BpBytes ignored;
-              gattRead(bus, charPath, ignored);
+          if (bookmarkReq.exchange(false)) {
+            BpBytes bmPlain;
+            Json bmJson;
+            std::string msg = "Could not bookmark right now";
+            if (bpExchange(bus, charPath, cipher, seq, 12, 0, {}, bmPlain) &&
+                Json::parse(std::string((const char*)bmPlain.data(), bmPlain.size()), bmJson)) {
+              if (bmJson["ok"].yes(false)) msg = "Drive moment bookmarked";
+              else if (!bmJson["error"].text.empty()) msg = bmJson["error"].text;
             }
+            std::lock_guard<std::mutex> l(m);
+            bookmarkNote = msg;
+            nextKeepAlive = t + 45.0;
           }
+          if (t >= nextKeepAlive) sendKeepAlive(nextKeepAlive);
           std::this_thread::sleep_for(std::chrono::milliseconds(150));
           continue;
         }
-        if (panels.empty() && !loadParkedCatalog()) break;
+        if (panels.empty() && !loadParkedCatalog()) {
+          if (livePaused) continue;
+          break;
+        }
         WriteReq wr;
         {
           std::lock_guard<std::mutex> l(m);
@@ -1008,7 +1050,11 @@ void BpBle::loop() {
         if (t >= nextRefresh) {
           nextRefresh = t + std::max(2, watchEvery.load());
           Json valDoc;
-          if (!bpReadDocument(bus, charPath, cipher, seq, 61, 0, 11, valDoc)) { ok = false; break; }
+          if (!bpReadDocument(bus, charPath, cipher, seq, 61, 0, 11, valDoc)) {
+            if (livePaused) continue;
+            ok = false;
+            break;
+          }
           writeRev = (int)valDoc["writeRevision"].value((float)writeRev);
           Json menu, vals;
           if (bpParkedPanelsToMenuJson(panels, valDoc, menu, vals, handles)) {
