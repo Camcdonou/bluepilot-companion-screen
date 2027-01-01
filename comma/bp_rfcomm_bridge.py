@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-BRIDGE_VERSION = "0.4.2"
+BRIDGE_VERSION = "0.4.3"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_CHANNEL = 22
@@ -306,6 +306,24 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
 
 
 def read_hci_mac(hci: str = "hci0") -> str:
+    # 1. hciconfig hci0 -> "BD Address: 02:00:4E:E5:9E:B3"
+    try:
+        out = subprocess.run(["hciconfig", hci], capture_output=True, text=True, timeout=2, check=False).stdout or ""
+        m = re.search(r"BD Address:\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
+        if m:
+            return m.group(1).upper()
+    except OSError:
+        pass
+    # 2. btmgmt --index 0 info -> "addr 02:00:4E:E5:9E:B3"
+    try:
+        idx = hci[3:] if hci.startswith("hci") and hci[3:].isdigit() else "0"
+        out = subprocess.run(["btmgmt", "--index", idx, "info"], capture_output=True, text=True, timeout=2, check=False).stdout or ""
+        m = re.search(r"\baddr\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
+        if m:
+            return m.group(1).upper()
+    except OSError:
+        pass
+    # 3. Fallback: sysfs (some newer kernels)
     try:
         mac = open(f"/sys/class/bluetooth/{hci}/address").read().strip().upper()
         if re.match(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$", mac):
