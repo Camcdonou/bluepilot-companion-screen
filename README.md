@@ -23,6 +23,10 @@ On your comma over SSH — runs an interactive compatibility & version check wiz
 curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash
 ```
 
+**What comes from where.** The drive itself (speed, lanes, lead, speed limits, blind spots, steering) is read by BluePilot's own code, the same that feeds its phone app. The add-on only adds what BluePilot doesn't have: A-ICBM, the truck's gauges, and the position for the map.
+
+**Locked with the pairing.** The add-on's link is encrypted with a key made from the screen's BluePilot pairing. Until the first screen that can do this connects, older screens still get in; after that, only paired ones do. Forgetting the screen on the comma shuts it out of the add-on too, at its next connection. To let an older screen version in again, delete `/data/companion-bt/locked` on the comma, and pair the screen again if it says the comma won't lock the link.
+
 To remove it cleanly at any time:
 
 ```sh

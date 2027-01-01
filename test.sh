@@ -220,10 +220,44 @@ try:
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
     c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
     r3 = json.loads(c.recv(4096).decode().splitlines()[0])
-    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.5.0"
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.6.0"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
+PY'
+
+# --- the add-on's lock: only a device paired with BluePilot, once one has been here ---
+python3 -c "import cryptography" 2>/dev/null && ok "the add-on locks with the pairing, and then lets nobody else in" 'python3 -B - "$here/comma/bp_rfcomm_bridge.py" "$t" << "PY"
+import importlib.util, json, os, socket, struct, sys, threading, zlib
+spec = importlib.util.spec_from_file_location("bridge", sys.argv[1]); b = importlib.util.module_from_spec(spec); sys.modules["bridge"] = b; spec.loader.exec_module(b)
+d = os.path.join(sys.argv[2], "lock"); os.mkdir(d); key, other = b"k" * 32, b"x" * 32
+pairing = os.path.join(d, "bond-1.json"); open(pairing, "w").close()
+json.dump({"folder": d, "keys": [{"id": "1", "file": pairing, "key": key.hex()}]}, open(os.path.join(d, "keys.json"), "w"))
+keys = b.Keys(os.path.join(d, "keys.json"))
+class Feed:
+    def state(self): return {"v_mph": 42.5}
+def link():
+    ours, theirs = socket.socketpair(); ours.settimeout(3)
+    threading.Thread(target=b.handle_client, args=(theirs, "test", b.UpstreamHttp(""), Feed(), keys), daemon=True).start()
+    return ours, ours.makefile("rb")
+def plain():
+    c, f = link(); c.sendall(b"{\"id\":1,\"op\":\"state\"}\n"); return f.readline()
+def sealed(k, again=False):
+    c, f = link(); mine = os.urandom(16)
+    c.sendall(json.dumps({"id": 1, "op": "hello", "nonce": mine.hex()}).encode() + b"\n")
+    hello = mine + bytes.fromhex(json.loads(f.readline())["body"]["nonce"])
+    out, back = b.Seal._gcm(k, b"to comma", hello), b.Seal._gcm(k, b"to screen", hello)
+    shut = out.encrypt(bytes(12), b"{\"id\":2,\"op\":\"state\"}", None); shut = b"S" + struct.pack("<I", len(shut)) + shut
+    c.sendall(shut); head = f.read(5)
+    if not head: return None
+    said = zlib.decompressobj().decompress(back.decrypt(bytes(12), f.read(struct.unpack("<I", head[1:])[0]), None))
+    if again: c.sendall(shut); assert f.read(1) == b""  # the same message a second time
+    return json.loads(said)["body"]["state"]["v_mph"]
+assert json.loads(plain())["code"] == 200          # before any screen that can: as it was
+assert sealed(other) is None and not keys.locked() # not paired
+assert sealed(key, again=True) == 42.5 and keys.locked()
+assert plain() == b""                               # and now the open way is shut
+os.unlink(pairing); assert keys.read() == []        # BluePilot forgot it
 PY'
 
 # --- comma/install.sh: compatibility check, headless install/upgrade/dry-run/uninstall, and JSON output ---
@@ -265,7 +299,7 @@ assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enab
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.5.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
 assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
 assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
@@ -278,7 +312,7 @@ assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_rel
 open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "upgrade"
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.5.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
 
 # 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
 bad_src = os.path.join(tmp, "bad_src")
@@ -286,7 +320,7 @@ os.makedirs(bad_src, exist_ok=True)
 open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
 rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
 assert rc == 3 and not d["ok"] and not d["compatible"]
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.5.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
 
 # 7. Headless uninstall removes add-on & unit while leaving openpilot intact
 rc, d = run("--headless", "--uninstall", "--json")

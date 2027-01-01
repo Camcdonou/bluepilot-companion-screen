@@ -131,6 +131,21 @@ bool bpAesGcmDecrypt(const BpBytes& key32, const BpBytes& nonce12, const BpBytes
   return ok;
 }
 
+bool bpAesGcmEncrypt(const BpBytes& key32, const BpBytes& nonce12, const std::string& plain, std::string& ctAndTag) {
+  if (key32.size() != 32 || nonce12.size() != 12) return false;
+  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+  if (!ctx) return false;
+  ctAndTag.assign(plain.size() + 16, '\0');
+  uint8_t* out = (uint8_t*)ctAndTag.data();
+  int len = 0, rest = 0;
+  const bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key32.data(), nonce12.data()) == 1 &&
+                  EVP_EncryptUpdate(ctx, out, &len, (const uint8_t*)plain.data(), (int)plain.size()) == 1 &&
+                  EVP_EncryptFinal_ex(ctx, out + len, &rest) == 1 && (size_t)(len + rest) == plain.size() &&
+                  EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, out + plain.size()) == 1;
+  EVP_CIPHER_CTX_free(ctx);
+  return ok;
+}
+
 bool BpSpake2::start(const std::string& serviceUuid, const std::string& digits6, BpBytes& clientPoint32) {
   if (sodium_init() < 0) return false;
   if (serviceUuid.empty() || digits6.size() != 6) return false;
@@ -257,6 +272,7 @@ BpBytes bpSha256(const BpBytes&) { return {}; }
 BpBytes bpSha512(const BpBytes&) { return {}; }
 BpBytes bpHmacSha256(const BpBytes&, const BpBytes&) { return {}; }
 BpBytes bpHkdfSha256(const BpBytes&, const std::string&, size_t) { return {}; }
+bool bpAesGcmEncrypt(const BpBytes&, const BpBytes&, const std::string&, std::string&) { return false; }
 bool bpAesGcmDecrypt(const BpBytes&, const BpBytes&, const BpBytes&, const std::string&, BpBytes&) { return false; }
 bool BpSpake2::start(const std::string&, const std::string&, BpBytes&) { (void)w; (void)x; (void)pA; return false; }
 bool BpSpake2::finish(const BpBytes&, BpBytes&, BpBytes&, BpBytes&) const { return false; }
@@ -266,6 +282,11 @@ bool BpCipher::openReply(uint32_t, const BpBytes&, BpBytes&) const { return fals
 #endif
 
 // ===== Bond Persistence =====
+std::string bpBondPath() {
+  if (const char* p = getenv("BP_BOND")) return p;
+  return access("/data", W_OK) == 0 ? "/data/tina/bp-bond" : "/tmp/tina-bp-bond";
+}
+
 bool bpLoadBond(const std::string& path, BpBond& out) {
   out = {};
   FILE* f = fopen(path.c_str(), "r");

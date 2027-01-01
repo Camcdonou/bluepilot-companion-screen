@@ -40,7 +40,7 @@ BpBle::~BpBle() {
 }
 
 std::string BpBle::bondPath() const {
-  return access("/data", W_OK) == 0 ? "/data/tina/bp-bond" : "/tmp/tina-bp-bond";
+  return bpBondPath();
 }
 
 void BpBle::setPairStatus(PairState st, const std::string& msg) {
@@ -83,6 +83,7 @@ void BpBle::pair(const std::string& mac, const std::string& name, const std::str
 
 void BpBle::forget() {
   unlink(bondPath().c_str());
+  unlink((bondPath() + ".locked").c_str());
   forgetReq = true;
   std::lock_guard<std::mutex> l(m);
   connLabel.clear();

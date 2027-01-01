@@ -34,6 +34,7 @@ BpBytes bpSha512(const BpBytes& data);
 BpBytes bpHmacSha256(const BpBytes& key, const BpBytes& data);
 BpBytes bpHkdfSha256(const BpBytes& ikm, const std::string& info, size_t outLen);
 bool bpAesGcmDecrypt(const BpBytes& key32, const BpBytes& nonce12, const BpBytes& ctAndTag, const std::string& aad, BpBytes& plainOut);
+bool bpAesGcmEncrypt(const BpBytes& key32, const BpBytes& nonce12, const std::string& plain, std::string& ctAndTag);
 
 // SPAKE2 client matching bluepilot/system/bluetooth/pair_code.py
 class BpSpake2 {
@@ -61,6 +62,7 @@ class BpCipher {
 };
 
 // Bond persistence (/data/tina/bp-bond, mode 0600)
+std::string bpBondPath();
 bool bpLoadBond(const std::string& path, BpBond& out);
 bool bpSaveBond(const std::string& path, const BpBond& bond);
 

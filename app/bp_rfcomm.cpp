@@ -165,17 +165,58 @@ struct Unpacker {
   static const size_t MOST = 512 * 1024;
 };
 
-static bool recvAnswer(int fd, Unpacker& unpack, std::string& buf, std::string& out, double idleTimeoutS, int* errOut = nullptr, double maxTotalS = 15.0) {
+// The link's encryption, from the pairing with BluePilot: see Keys in comma/bp_rfcomm_bridge.py
+struct Seal {
+  BpBytes out, in;
+  uint64_t sent = 0, got = 0;
+  bool on() const { return !out.empty(); }
+  void start(const BpBytes& secret, const BpBytes& ours, const BpBytes& theirs) {
+    const auto text = [](const std::string& s) { return BpBytes(s.begin(), s.end()); };
+    const BpBytes key = bpHmacSha256(secret, text("bluepilot-companion-screen link v1"));
+    const auto way = [&](const std::string& name) {
+      BpBytes b = text(name + '\0');
+      b.insert(b.end(), ours.begin(), ours.end());
+      b.insert(b.end(), theirs.begin(), theirs.end());
+      return bpHmacSha256(key, b);
+    };
+    in = way("to screen");
+    out = way("to comma");
+  }
+  static BpBytes number(uint64_t n) {
+    BpBytes b(12, 0);
+    for (int i = 11; i > 3; i--, n >>= 8) b[i] = (uint8_t)n;
+    return b;
+  }
+  bool close(std::string& line) {
+    std::string shut;
+    if (!bpAesGcmEncrypt(out, number(sent++), line, shut)) return false;
+    line = "S";
+    for (int i = 0; i < 4; i++) line += (char)(shut.size() >> 8 * i & 255);
+    line += shut;
+    return true;
+  }
+  bool open(const char* data, size_t n, std::string& plain) {
+    BpBytes p;
+    if (!bpAesGcmDecrypt(in, number(got++), BpBytes(data, data + n), "", p)) return false;
+    plain.assign(p.begin(), p.end());
+    return true;
+  }
+};
+
+static bool recvAnswer(int fd, Seal& seal, Unpacker& unpack, std::string& buf, std::string& out, double idleTimeoutS, int* errOut = nullptr, double maxTotalS = 15.0) {
   const double hardUntil = rNow() + std::max(idleTimeoutS, maxTotalS);
   double idleUntil = rNow() + idleTimeoutS;
   for (;;) {
-    if (!buf.empty() && buf[0] == 'Z') {
+    if (!buf.empty() && buf[0] != (seal.on() ? 'S' : buf[0])) { if (errOut) *errOut = EBADMSG; return false; }  // locked: nothing else will do
+    if (!buf.empty() && (buf[0] == 'Z' || buf[0] == 'S')) {
       if (buf.size() >= 5) {
         const auto b = [&](int i) { return (size_t)(uint8_t)buf[i]; };
         const size_t n = b(1) | b(2) << 8 | b(3) << 16 | b(4) << 24;
         if (n > Unpacker::MOST) { if (errOut) *errOut = EMSGSIZE; return false; }
         if (buf.size() >= 5 + n) {
-          const bool good = unpack.open(buf.data() + 5, n, out);
+          std::string plain;
+          const bool good = seal.on() ? seal.open(buf.data() + 5, n, plain) && unpack.open(plain.data(), plain.size(), out)
+                                      : unpack.open(buf.data() + 5, n, out);
           buf.erase(0, 5 + n);
           if (!good && errOut) *errOut = EBADMSG;
           return good;
@@ -288,18 +329,21 @@ void BpRfcomm::loop() {
 
     std::string rxBuf;
     Unpacker unpack;
-    auto rpc = [&](const std::string& op, const std::string& bodyJson, Json& repOut, int& codeOut, double timeoutS = 2.0) -> bool {
+    Seal seal;
+    auto rpc = [&](const std::string& op, const std::string& bodyJson, Json& repOut, int& codeOut, double timeoutS = 2.0, const std::string& more = "") -> bool {
       const int id = ++reqId;
       std::string line = "{\"id\":" + std::to_string(id) + ",\"z\":1,\"op\":\"" + op + "\"";
       if (!bodyJson.empty()) line += ",\"body\":" + bodyJson;
+      if (!more.empty()) line += more;
       line += "}\n";
+      if (seal.on() && !seal.close(line)) return false;
       int err = -1;
       if (!sendAll(fd, line, timeoutS, &err)) {
         printf("bp-l2cap: %s send failed err=%d\n", op.c_str(), err);
         return false;
       }
       std::string resp;
-      if (!recvAnswer(fd, unpack, rxBuf, resp, timeoutS, &err)) {
+      if (!recvAnswer(fd, seal, unpack, rxBuf, resp, timeoutS, &err)) {
         printf("bp-l2cap: %s recv failed err=%d rxBuf=%zu\n", op.c_str(), err, rxBuf.size());
         return false;
       }
@@ -316,6 +360,29 @@ void BpRfcomm::loop() {
     double nextState = 0, nextSettings = 0;
     int slow = 0;
     bool alive_ = true;
+    // Lock the link with the pairing. An add-on from before that doesn't know the word, and that will do until the first
+    // time this comma did: from then on nothing (a PIN least of all) goes out in the open.
+    BpBond bond;
+    const std::string lockedPath = bpBondPath() + ".locked";
+    bool mustLock = false;
+    if (bpLoadBond(bpBondPath(), bond)) {
+      if (FILE* f = fopen(lockedPath.c_str(), "r")) {
+        char was[80] = {};
+        mustLock = fgets(was, sizeof was, f) && bond.service == was;
+        fclose(f);
+      }
+      const BpBytes ours = bpRandomBytes(16);
+      BpBytes theirs;
+      Json rep; int code = 0;
+      if (!rpc("hello", "", rep, code, 2.0, ",\"nonce\":\"" + bpHexEncode(ours) + "\"")) alive_ = false;
+      else if (code == 200 && bpHexDecode(rep["nonce"].text, theirs) && theirs.size() == 16) {
+        seal.start(bond.secret, ours, theirs);
+        alive_ = rpc("version", "", rep, code) && code == 200;
+        if (alive_ && !mustLock)
+          if (FILE* f = fopen(lockedPath.c_str(), "w")) { fputs(bond.service.c_str(), f); fclose(f); }
+        printf("bp-l2cap: %s\n", alive_ ? "locked with the pairing" : "the comma doesn't know this pairing");
+      } else if (mustLock) { alive_ = false; printf("bp-l2cap: the comma won't lock the link (%d), so no\n", code); }
+    }
     while (alive_ && !quit && !resetReq) {
       // 1. Outgoing control/settings posts
       for (const To to : {CONTROL, ROAD, SETTINGS}) {
