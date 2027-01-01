@@ -11,6 +11,7 @@ modprobe pwm-bcm2835  # the lamp; the app looks for it once /data is there
 # beyond repair, carry on without it so SSH still works.
 e2fsck -p /dev/mmcblk0p4
 mount -o noatime /dev/mmcblk0p4 /data || mount -t tmpfs tmpfs /data
+if [ -s /data/tina/hostname ]; then hostname -F /data/tina/hostname; else hostname -F /etc/hostname; fi
 mkdir -p -m 700 /data/ssh /data/login
 # Whoever may log in: their public key goes in ssh.pub, beside wifi.txt on the card. It isn't part of the system.
 if [ -s /boot/ssh.pub ] && ! grep -q PRIVATE /boot/ssh.pub; then (umask 077; tr -d '\r' < /boot/ssh.pub > /data/login/authorized_keys); fi

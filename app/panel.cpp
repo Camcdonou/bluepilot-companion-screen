@@ -121,7 +121,7 @@ void Panel::talk(Link& link, float dt) {
   Menu& m = settings.menu;
   Json j;
   link.watch(open);
-  if (link.takeMenu(j)) { if (!settings.typing() && !settings.updating()) settings.forget(); m.read(j); }
+  if (link.takeMenu(j)) { if (!settings.asking()) settings.forget(); m.read(j); }
   if (link.takeValues(j)) m.hear(j);
   if (link.reply(Link::SETTINGS, r)) m.answered(r.id, r.code, r.body);
   const bool there = link.silence() < 3;
@@ -714,7 +714,7 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   if (!open && raised == 0 && !finger) { sets.at = (float)(sets.goal = 0); }  // they start at the favorites
 
   if (waking < WAKE_LASTS - WAKE_FADES) {  // nothing else is to be seen yet
-    drawWaking(c, waking);
+    drawWaking(c, waking, settings.deviceName);
     waking += std::min(dt, 0.05f);
     return;
   }
@@ -770,5 +770,5 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   else std::copy_n(keys.px.get(), (size_t)KEYS * TALL, c.px.get());
   roundLeft(c);
   drawPress(c, dt);
-  if (waking < WAKE_LASTS) { drawWaking(c, waking); waking += std::min(dt, 0.05f); }
+  if (waking < WAKE_LASTS) { drawWaking(c, waking, settings.deviceName); waking += std::min(dt, 0.05f); }
 }

@@ -102,7 +102,7 @@ void Settings::updateTile(Canvas& c) const {
     else snprintf(t, sizeof t, "%s is ready", update.version.c_str());
     k = TEAL;
   } else if (update.state == Update::FAILED) { snprintf(t, sizeof t, "Didn't work"); k = AMBER; }
-  tile(c, cellBox(6), "Updates", t, k);
+  tile(c, cellBox(2), "Updates", t, k);
 }
 
 void Settings::drawUpdates(Canvas& c) const {
@@ -126,13 +126,13 @@ void Settings::drawUpdates(Canvas& c) const {
       else small = "You can close this. It goes on where it was if it gets cut off.";
       break;
     }
-    case Update::INSTALLING: big = "Installing " + v; small = "Tina restarts by itself in about a minute."; break;
+    case Update::INSTALLING: big = "Installing " + v; small = "The screen restarts by itself in about a minute."; break;
     case Update::RESTARTING: big = "Restarting into " + v; small = "Back in about 11 seconds."; break;
     case Update::TRYING: big = "Trying out " + v; small = "It stays once the picture and Wi-Fi have worked for a minute."; break;
     default:
       if (!homeThere) {
         big = atHome ? "Looking for your home Wi-Fi" : "Updates come over your home Wi-Fi";
-        small = atHome ? "Updates need it." : "The comma can't join Tina until you switch back to Hotspot.";
+        small = atHome ? "Updates need it." : "The comma can't join until you switch back to Hotspot.";
         if (update.state == Update::FAILED) { big = update.more; k = AMBER; }
         break;
       }
@@ -144,12 +144,12 @@ void Settings::drawUpdates(Canvas& c) const {
             small = "Going back keeps your settings.";
           } else {
             big = v + " is ready" + sz; k = TEAL;
-            small = !update.releaseNote.empty() ? update.releaseNote : "Tina restarts after installing.";
+            small = !update.releaseNote.empty() ? update.releaseNote : "The screen restarts after installing.";
           }
           break;
         }
         case Update::NONE: big = "You're up to date"; small = dev ? "This is the newest Dev version." : "This is the newest Stable version."; k = GREEN; break;
-        case Update::NOTHING: big = dev ? "No Dev version is out yet" : "No Stable version is out yet"; small = "Tina keeps what it has."; break;
+        case Update::NOTHING: big = dev ? "No Dev version is out yet" : "No Stable version is out yet"; small = "Current version stays installed."; break;
         case Update::DONE: big = "Updated to " + v; small = "Everything works, so it stays."; k = GREEN; break;
         case Update::FAILED: big = update.more; small = "You still have " + version + "."; k = AMBER; break;
         case Update::CHECKING: big = "Looking for updates"; break;
@@ -181,8 +181,8 @@ void Settings::drawUpdateConfirm(Canvas& c) const {
   std::string one = dev ? "Dev" : "Stable";
   if (update.sizeMb > 0) one += "  \u00b7  " + std::to_string(update.sizeMb) + " MB";
   if (!update.releaseNote.empty()) one += "  \u2013  " + update.releaseNote;
-  const char* two = back ? "Going back keeps your settings. Tina restarts to try it."
-                         : "Tina downloads it now and restarts to try it.";
+  const char* two = back ? "Going back keeps your settings. The screen restarts to try it."
+                         : "Downloads now and restarts to try it.";
   fit(c, mid, ASK_Y + 40, title, 31, ASK_W - 40, WHITE, true, MIDDLE, 0.6f);
   fit(c, mid, ASK_Y + 86, one, 21, ASK_W - 40, SOFT, false, MIDDLE, 0.6f);
   fit(c, mid, ASK_Y + 118, two, 20, ASK_W - 40, SOFT, false, MIDDLE, 0.6f);
@@ -213,7 +213,7 @@ void Settings::tapUpdates(float x, float y) {
   if (in(GO, x, y) && key) {
     if (!homeThere) { wifiAsked = 1; return; }
     if (update.state != Update::READY) { promptedVersion.clear(); updateAsked = "look"; update.state = Update::CHECKING; return; }
-    if (rolling) { note = "Park first: Tina goes dark for a moment"; return; }
+    if (rolling) { note = "Park first: the screen goes dark for a moment"; return; }
     openUpdateConfirm(false);
     return;
   }
@@ -230,7 +230,7 @@ void Settings::tapUpdateConfirm(float x, float y) {
   const bool yes = y >= YES_Y - 4 && y <= YES_Y + 90 && x >= ASK_X + ASK_W - 20 - YES_W && x <= ASK_X + ASK_W;
   const bool no = x < ASK_X || x > ASK_X + ASK_W || (y >= YES_Y - 4 && x <= ASK_X + 20 + YES_W);
   if (yes) {
-    if (rolling) { note = "Park first: Tina goes dark for a moment"; return; }
+    if (rolling) { note = "Park first: the screen goes dark for a moment"; return; }
     promptedVersion = update.version;
     updateAutoOpened = false;
     updateAsked = "get";

@@ -24,11 +24,10 @@ class Tank {
     else if (km - odometer < 5 && gas > from) from = low = gas;  // still settling
     else if (gas < low - 1) { low = gas; save(); }  // now and then
   }
-  float mpg(const Drive& d) const {  // NAN until enough of the tank is gone to tell
-    static constexpr float GALLONS = 13.8f;  // Ford's own number for the 2025 Maverick hybrid
+  float mpg(const Drive& d, float gallons = 13.8f) const {  // NAN until enough of the tank is gone to tell
     const float used = from - d.truck.gas;
-    if (!odometer || steady < 60 || !(used >= 8)) return NAN;
-    return (d.truck.odometer - odometer) * 0.621371f / (used / 100 * GALLONS);
+    if (!(gallons > 0) || !odometer || steady < 60 || !(used >= 8)) return NAN;
+    return (d.truck.odometer - odometer) * 0.621371f / (used / 100 * gallons);
   }
  private:
   void save() const {

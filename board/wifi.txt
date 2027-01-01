@@ -1,4 +1,4 @@
-# Your home Wi-Fi, so Tiny Tina can be updated at home.
+# Your home Wi-Fi, so the screen can join your network for updates.
 # Type after the = signs, save, and eject the card.
 name=
 password=

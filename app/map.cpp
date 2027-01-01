@@ -430,7 +430,7 @@ void MapView::draw(Canvas& c, const Drive& d, int x0, float cardsFrom) {
   c.sprite(truck, me.x - truck.w() / 4.0f, me.y - 14, truck.w() / 2.0f, truck.h() / 2.0f, lit);
   if (d.braking) for (int s = -1; s <= 1; s += 2) c.glow(me.x + s * 15, me.y + 66, 13, {255, 40, 30}, 1);
   if (!area && d.mode != Drive::DEMO) {
-    const char* const s = !file.there() ? "There's no map on Tina's card yet" : !placed ? "The comma doesn't say where you are" : next.valid() ? "Reading the map" : "No map for this area";
+    const char* const s = !file.there() ? "There's no map on the card yet" : !placed ? "The comma doesn't say where you are" : next.valid() ? "Reading the map" : "No map for this area";
     const float w = Canvas::width(s, 19) + 30;
     c.box(CX - w / 2, 70, w, 36, 10, {8, 11, 16}, 0.9f); c.text(CX, 88, s, 19, SOFT);
   }

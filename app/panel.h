@@ -20,6 +20,7 @@ class Panel {
   void up();
   void draw(Canvas& c, float dt, const Health& health);
   void wake() { waking = 0; }   // play the startup screen; a touch skips it
+  void skipWake() { waking = WAKE_LASTS; }
   bool simple() const { return !drive.sunny && !more && drive.mode != Drive::DEMO && waking >= WAKE_LASTS; }  // the screen for when sunnypilot is off
   std::string where() const;    // for the log
   void talk(Link& link, float dt);  // takes what was tapped to the comma, and brings its settings; after the drive has heard the news

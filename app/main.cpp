@@ -72,6 +72,27 @@ class Watcher {
       h.minutes = (int)(atof(firstLine("/proc/uptime").c_str()) / 60);
       const std::string w = firstLine("/run/wifi-status");
       if (const size_t gap = w.find(' '); gap != std::string::npos) { h.wifi = w.substr(0, gap); h.wifiSays = w.substr(gap + 1); } else { h.wifi = Pi().wifi; h.wifiSays = Pi().wifiSays; }
+      h.wifiSsid = h.wifi == "home" ? firstLine("/run/wifi-ssid") : "";
+      if (struct stat s; !stat("/run/wifi-scan", &s)) {
+        const long long mt = s.st_mtim.tv_sec * 1000000000LL + s.st_mtim.tv_nsec;
+        if (mt != h.wifiScanNews) {
+          h.wifiScanNews = mt;
+          h.wifiScan.clear(); h.wifiScanState.clear();
+          if (FILE* f = fopen("/run/wifi-scan", "r")) {
+            char line[256];
+            while (fgets(line, sizeof line, f)) {
+              std::string r = line;
+              while (!r.empty() && (r.back() == '\n' || r.back() == '\r')) r.pop_back();
+              if (r == "SCANNING") { h.wifiScanState = "scanning"; break; }
+              if (r.size() > 4 && !r.compare(0, 4, "ERR ")) { h.wifiScanState = r.substr(4); break; }
+              const size_t t1 = r.find('\t'), t2 = t1 == std::string::npos ? t1 : r.find('\t', t1 + 1);
+              if (t2 != std::string::npos && t2 + 1 < r.size())
+                h.wifiScan.push_back({r.substr(t2 + 1), atoi(r.c_str()), atoi(r.c_str() + t1 + 1) != 0});
+            }
+            fclose(f);
+          }
+        }
+      }
       if (struct stat u; !stat("/run/update", &u)) { h.updateNews = u.st_mtim.tv_sec * 1000000000LL + u.st_mtim.tv_nsec; h.update = firstLine("/run/update"); }
       if (const int p = powerState(); p != h.power) { h.power = p; printf("power 0x%x\n", (unsigned)p); }
       h.address = addressOf("wlan0");
@@ -157,6 +178,7 @@ int main() {
       remembers = true;
       mkdir("/data/tina", 0755);
       settings.open("/data/tina/settings");
+      if (!settings.get("wake")) panel.skipWake();
       tank.open("/data/tina/tank");
       printf("map: %s\n", panel.map.open("/data/tina/map") ? "there" : "none");
       printf("the lamp is %s\n", lamp.open("/data/tina/lamp") ? "ours to dim" : "left alone");
@@ -170,6 +192,16 @@ int main() {
       if (t != Screen::MOVE && !ours) printf("%s %.0f %.0f: %s\n", t == Screen::DOWN ? "down" : "up", x, y, panel.where().c_str());
     }
     if (settings.wifiAsked >= 0) { const bool home = settings.wifiAsked == 1; settings.wifiAsked = -1; run("tina-wifi", home ? "home" : "hotspot"); }
+    if (settings.wifiScanAsked) { settings.wifiScanAsked = false; run("tina-wifi", "scan"); }
+    if (settings.nameChanged) {
+      settings.nameChanged = false;
+      const std::string slug = Settings::hostSlug(settings.deviceName);
+      if (FILE* f = fopen("/data/tina/hostname.new", "w")) {
+        const bool ok = fprintf(f, "%s\n", slug.c_str()) > 0 && !fflush(f) && !fsync(fileno(f));
+        if (!fclose(f) && ok) rename("/data/tina/hostname.new", "/data/tina/hostname");
+      }
+      if (!sethostname(slug.c_str(), slug.size())) run("sh", "-c", "killall mdnsd 2>/dev/null; mdnsd");
+    }
     if (settings.pinTyped) { settings.pinTyped = false; link.tryPin(settings.pin); }
     if (const Link::Pin is = link.pin(); is != health.pin) {
       health.pin = is;
@@ -197,7 +229,7 @@ int main() {
       }
       drive.follow(dt, link.silence());
       panel.talk(link, dt);
-      tank.step(drive, dt); drive.mpg = tank.mpg(drive);
+      tank.step(drive, dt); drive.mpg = tank.mpg(drive, settings.tankGallons());
     }
     if (const int when = settings.get("when"); when == Settings::DAY || when == Settings::NIGHT) drive.night = when == Settings::NIGHT;
     history.step(drive);

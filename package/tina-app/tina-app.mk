@@ -4,7 +4,7 @@ TINA_APP_SITE_METHOD = local
 TINA_APP_DEPENDENCIES = libdrm host-pkgconf
 
 # shot.cpp is left out: it is for checking pictures without a screen
-TINA_APP_SOURCES = main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp
+TINA_APP_SOURCES = main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp setup.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp
 
 # -fno-finite-math-only: a reading that isn't known is NAN, and without it the compiler takes every number for a real one
 define TINA_APP_BUILD_CMDS

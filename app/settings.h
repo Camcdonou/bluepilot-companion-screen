@@ -26,6 +26,12 @@ struct Update {  // what tina-update says it is doing, see its /run/update
   bool older(const std::string& than) const;
 };
 
+struct WifiNet {
+  std::string ssid;
+  int dbm = -90;
+  bool secured = true;
+};
+
 struct Pi {  // about the computer itself; a dash on the screen for what isn't known
   float hot = 0;              // the processor, in Celsius
   int busy = -1, mhz = 0;     // the processor, all four parts of it together, in %
@@ -43,7 +49,10 @@ struct Pi {  // about the computer itself; a dash on the screen for what isn't k
   int signal = 0;             // of the Wi-Fi at home, dBm; 0: not known
   std::string update;         // the line in /run/update
   long long updateNews = 0;   // and when it was written: it can say the same thing again
-  std::string address, wifi = "off", wifiSays = "Starting";
+  std::string address, wifi = "off", wifiSays = "Starting", wifiSsid;
+  std::vector<WifiNet> wifiScan;
+  std::string wifiScanState;  // "", "scanning", or error text
+  long long wifiScanNews = 0;
 };
 struct Health : Pi {  // and about Tina, for Debug
   float fps = 0, drawMs = 0;
@@ -81,8 +90,14 @@ class Settings {
   bool restartAsked = false;           // said yes to
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
   int wifiAsked = -1;                  // said yes to: 0 hotspot, 1 home
+  bool wifiScanAsked = false;          // run tina-wifi scan
+  bool nameChanged = false;            // deviceName changed; apply hostname live
+  std::string deviceName = "BluePilot";
+  int tankTenths = 138;                // tenths of a gallon for ~mpg (0 = off / EV)
+  float tankGallons() const { return tankTenths / 10.0f; }
+  static std::string hostSlug(const std::string& name);
   bool asking() const { return question != NOTHING; }  // "are you sure" is up, and takes every tap
-  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; }
+  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; wifiSub = 0; }
   Menu menu;                           // the comma's own settings
   enum Where { AWAY, DEMO, ASKING, NO_MENU, THERE } where = AWAY;  // is the comma there with them
   Link::Pin pinIs = Link::NO_PIN;
@@ -95,7 +110,7 @@ class Settings {
   bool shouldPromptUpdate() const;
   void openUpdateConfirm(bool autoOpened);
   bool closeAfterUpdate = false;       // close settings after dismissing an auto-opened update prompt
-  bool typing() const { return question == PIN; }  // keep where the fingers go to ourselves
+  bool typing() const { return question == PIN || question == KEYBOARD; }  // keep where the fingers go to ourselves
   std::string pin;                     // the comma's, as typed here; kept beside the settings
   bool pinTyped = false;               // there is a new one to try
   void keepPin(bool keep) const;       // or throw the file away
@@ -116,6 +131,19 @@ class Settings {
   void drawUpdateConfirm(Canvas& c) const;
   bool updateConfirmButton(float x, float y, Box& b) const;
   void tapUpdateConfirm(float x, float y);
+  // setup.cpp: Wi-Fi Hub, Device Hub, and shared QWERTY keyboard
+  void syncWifi(const Health& hp);
+  void readSavedWifi();
+  void drawWifiHub(Canvas& c) const;
+  bool wifiHubButton(float x, float y, Box& b) const;
+  void tapWifiHub(float x, float y);
+  void drawDeviceHub(Canvas& c) const;
+  bool deviceHubButton(float x, float y, Box& b) const;
+  void tapDeviceHub(float x, float y);
+  void openKeyboard(int target, const std::string& title, const std::string& initial, const char* action, int minLen, int maxLen);
+  void drawKeyboard(Canvas& c) const;
+  bool keyboardButton(float x, float y, Box& b) const;
+  void tapKeyboard(float x, float y);
   void drawPi(Canvas& c, const Health& hp) const;
   void debug(Canvas& c, const Drive& d, const History& h, const Health& health) const;
   // comma.cpp, for pages 0 to 2:
@@ -145,7 +173,8 @@ class Settings {
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
   int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE } question = NOTHING;
+  enum Question { NOTHING, TO_HOTSPOT, TO_HOME, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD } question = NOTHING;
+  enum KeyTarget { KEY_NAME, KEY_WIFI_PASS, KEY_SPOT_NAME, KEY_SPOT_PASS };
   const char* truck = "";   // what a tap on the truck link says
   Update update;
   std::string version, promptedVersion;
@@ -153,6 +182,15 @@ class Settings {
   bool homeThere = false, rolling = false;  // the home Wi-Fi works; the truck is moving
   bool atHome = false;      // the Wi-Fi mode when the page was last drawn
   bool updateAutoOpened = false;
+  // setup.cpp state
+  std::string wifiMode = "off", wifiSays = "Starting", wifiSsid, wifiScanState;
+  std::vector<WifiNet> wifiScan;
+  long long wifiScanNews = -1;
+  std::string savedHome, savedSpot, savedSpotPass, joiningSsid;
+  int wifiSub = 0, wifiPage = 0;  // wifiSub: 0 networks, 1 hotspot editor
+  int keyTarget = KEY_NAME, keyLayer = 0, keyMin = 1, keyMax = 32;  // keyLayer: 0 lower, 1 upper, 2 nums, 3 syms
+  std::string keyTitle, keyAction;
+  Question keyReturn = NOTHING;
 };
 
 void star(Canvas& c, float x, float y, float size, bool full, Rgb under);

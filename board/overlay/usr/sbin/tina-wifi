@@ -1,7 +1,8 @@
 #!/bin/sh
-# Tina's Wi-Fi has two modes, and it always starts as a hotspot:
+# On-device Wi-Fi has two modes, and it always starts as a hotspot:
 #   tina-wifi hotspot   its own 5 GHz network, for the comma
 #   tina-wifi home      joins the home Wi-Fi, for updates
+#   tina-wifi scan      scans nearby networks (Home mode) into /run/wifi-scan
 #   tina-wifi status    "<mode> <what's happening>"
 # Names and passwords live only on its card, in /data/wifi/hotspot, in
 # /data/wifi/home* and in wifi.txt, as name= and password= lines.
@@ -13,6 +14,29 @@ field() { tr -d '\r' < "$1" | sed -n "s/^$2=//p" | tail -n 1; }
 hex() { printf %s "$1" | hexdump -v -e '1/1 "%02x"'; }
 scramble() { wpa_passphrase "$1" "$2" | sed -n 's/^[[:space:]]*psk=//p'; }
 say() { echo "$*" > /run/wifi-status.new; mv /run/wifi-status.new /run/wifi-status; }
+say_ssid() { printf '%s\n' "$1" > /run/wifi-ssid.new; mv /run/wifi-ssid.new /run/wifi-ssid; }
+scan_out=${SCAN:-/run/wifi-scan}
+
+scan_parse() {
+	awk '
+	function emit() {
+		if (ssid != "" && ssid !~ /^\\x00/ && sig != "") {
+			s = int(sig + 0)
+			if (!(ssid in best) || s > best[ssid]) { best[ssid] = s; sec[ssid] = lock }
+		}
+		ssid = ""; sig = ""; lock = 0
+	}
+	/^BSS / { emit(); next }
+	/^[[:space:]]*signal:/ { sig = $2; next }
+	/^[[:space:]]*capability:.*Privacy/ { lock = 1; next }
+	/^[[:space:]]*(RSN|WPA):/ { lock = 1; next }
+	/^[[:space:]]*SSID: / { sub(/^[[:space:]]*SSID: /, ""); ssid = $0; next }
+	END {
+		emit()
+		for (n in best) printf "%d\t%d\t%s\n", best[n], sec[n], n
+	}
+	' | sort -rn -k1,1
+}
 
 hotspot_conf() {
 	name=$(field "$saved/hotspot" name)
@@ -62,6 +86,7 @@ stop() {
 		rm -f /run/wifi-$p.pid
 	done
 	killall udhcpd 2>/dev/null
+	rm -f /run/wifi-ssid
 	sleep 1
 	ip addr flush dev wlan0
 	ip link set wlan0 down
@@ -83,10 +108,16 @@ online() { iw dev wlan0 link | grep -q '^Connected' && ip -4 addr show dev wlan0
 watch() {
 	missing=0
 	while sleep 3; do
-		if online; then missing=0; say "home Connected"; else missing=$((missing + 3)); say "home Looking for home Wi-Fi"; fi
+		if online; then
+			missing=0; say "home Connected"
+			say_ssid "$(iw dev wlan0 link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | head -n 1)"
+		else
+			missing=$((missing + 3)); say "home Looking for home Wi-Fi"
+			rm -f /run/wifi-ssid
+		fi
 		[ $missing -lt 45 ] || break
 	done
-	rm -f /run/wifi-watch.pid
+	rm -f /run/wifi-watch.pid /run/wifi-ssid
 	exec "$0" hotspot
 }
 
@@ -130,6 +161,23 @@ home)
 	udhcpc -i wlan0 -b -S -T 1 -t 8 -A 3 -x "hostname:$(hostname)" -p /run/wifi-udhcpc.pid >/dev/null 2>&1
 	setsid "$0" watch >/dev/null 2>&1 </dev/null &
 	echo $! > /run/wifi-watch.pid ;;
+scan)
+	if [ -e /run/wifi-hostapd.pid ] && kill -0 "$(cat /run/wifi-hostapd.pid)" 2>/dev/null; then
+		printf 'ERR Switch to Home mode to scan\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+		exit 1
+	fi
+	radio
+	ip link set wlan0 up
+	printf 'SCANNING\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+	if out=$(iw dev wlan0 scan 2>/dev/null); then
+		printf '%s\n' "$out" | scan_parse > "$scan_out.new"
+		mv "$scan_out.new" "$scan_out"
+	else
+		printf 'ERR Could not scan right now\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+		exit 1
+	fi ;;
+scan-parse)
+	scan_parse ;;
 *)
-	echo "tina-wifi hotspot | home | status" >&2; exit 1 ;;
+	echo "tina-wifi hotspot | home | scan | status" >&2; exit 1 ;;
 esac

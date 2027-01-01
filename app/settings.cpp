@@ -27,8 +27,10 @@ Settings::Settings() {
       {"demo", "Demo drive", {"Off", "On"}, 0},
       {"updates", "Updates", {"Stable", "Dev"}, 0},
       {"flip", "Flip screen", {"Upright", "Upside down"}, 0},
+      {"wake", "Startup screen", {"Off", "On"}, 1},
   };
   for (const auto& w : WERE) stars.push_back({w[1], w[1]});
+  readSavedWifi();
 }
 
 const Setting& Settings::at(const char* key) const {
@@ -73,11 +75,19 @@ void Settings::open(const std::string& file) {
       continue;
     }
     if (sscanf(line, "preset %d", &value) == 1) { if (value >= -2 && value < 4) preset = value; continue; }
+    if (sscanf(line, "tank %d", &value) == 1) { if (value == 0 || (value >= 80 && value <= 360)) tankTenths = value; continue; }
+    if (strncmp(line, "name ", 5) == 0) {
+      std::string n = line + 5;
+      while (!n.empty() && (n.back() == '\n' || n.back() == '\r')) n.pop_back();
+      if (!n.empty()) deviceName = n.substr(0, 20);
+      continue;
+    }
     if (sscanf(line, "%63s %d %d", key, &value, &starred) != 3) continue;
     for (Setting& s : all) if (!strcmp(s.key, key) && value >= 0 && value <= highest(s)) s.value = value;
     if (!starred) for (const auto& w : WERE) if (!strcmp(w[0], key)) std::erase_if(stars, [&](const Star& s) { return s.key == w[1]; });
   }
   fclose(f);
+  readSavedWifi();
 }
 void Settings::keepPin(bool keep) const {
   if (path.empty()) return;
@@ -97,6 +107,8 @@ void Settings::save() const {  // beside it first: the power can go at any momen
   if (!f) return;
   for (const Setting& s : all) fprintf(f, "%s %d 0\n", s.key, s.value);
   fprintf(f, "preset %d 0\n", preset);
+  fprintf(f, "tank %d\n", tankTenths);
+  fprintf(f, "name %s\n", deviceName.c_str());
   fprintf(f, "favorites %d 0\n", (int)stars.size());
   for (const Star& s : stars) fprintf(f, "favorite %s %s\n", s.key.c_str(), s.name.c_str());
   const bool ok = !fflush(f) && !fsync(fileno(f));
@@ -255,7 +267,7 @@ void Settings::debug(Canvas& c, const Drive& d, const History& h, const Health& 
       {"A-ICBM", live ? d.off ? "Turned off" : d.paused ? "Paused" : "Running" : d.answers && !demo ? "Not running" : none, live ? d.off || d.paused ? AMBER : GREEN : d.answers && !demo ? RED : FAINT},
       {"Comma", demo ? "Demo" : d.answers ? hp.comma.c_str() : "Not found", demo ? FAINT : d.answers ? GREEN : AMBER},
       {"Wi-Fi", net.c_str(), hp.wifi == "off" ? RED : hp.wifiSays == "Ready" || hp.wifiSays == "Connected" ? GREEN : AMBER},
-      {"Tiny Tina", hot, hp.hot > 80 || hp.lowNow() ? RED : hp.hot > 70 ? AMBER : GREEN}};
+      {deviceName.c_str(), hot, hp.hot > 80 || hp.lowNow() ? RED : hp.hot > 70 ? AMBER : GREEN}};
   for (int i = 0; i < 6; i++) {
     const float x = LEFT_ + i * (w + 22);
     c.box(x, 108, w, 70, 11, PANEL); c.dot(x + 18, 129, 5, link[i].c);
@@ -268,7 +280,7 @@ void Settings::debug(Canvas& c, const Drive& d, const History& h, const Health& 
     c.text(x, y, name, 17, FAINT, false, LEFT); c.text(x + 264, y, v, 17, k, true, RIGHT);
   };
   const auto num = [&](int i, const char* name, const char* f, auto... v) { snprintf(b, sizeof b, f, v...); say(i, name, b); };
-  say(0, "Tina's address", hp.address.empty() ? "\u2013" : hp.address.c_str());
+  say(0, "Device address", hp.address.empty() ? "\u2013" : hp.address.c_str());
   say(1, "Comma's address", hp.comma.empty() ? "\u2013" : hp.comma.c_str());
   if (hp.signal) num(2, "Wi-Fi signal", "%s, %d dBm", signalWord(hp.signal), hp.signal); else say(2, "Wi-Fi signal", "\u2013");
   static const char* const pins[] = {"Not entered", "Saved", "Correct", "Wrong", "Try in a minute", "Off on comma"};
@@ -301,6 +313,7 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
   c.fill(454, c.w, PAPER);
   where = d.mode == Drive::DEMO ? DEMO : where == DEMO ? AWAY : where;
   syncUpdate(hp, d);
+  syncWifi(hp);
   numbersColumn(c, d);
   drawTabs(c, (float)TAB_OF[page], (float)page);
   if (page <= 2) {
@@ -319,19 +332,22 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
     }
     for (int i = 0; i < 3; i++) { const Setting& s = at(BESIDE[i]); tile(c, besideBox(i), s.name, shown(s), valueColour(shown(s)), false, (int)s.options.size(), s.value); }
   } else if (page == 4) {
-    tile(c, cellBox(0), "Wi-Fi", hp.wifi == "home" ? "Home" : hp.wifi == "hotspot" ? "Hotspot" : "Off", hp.wifi == "off" ? RED : TEAL, false, 2, hp.wifi == "home" ? 1 : 0);
-    tile(c, cellBox(1), at("flip").name, shown(at("flip")), WHITE, false, 2, get("flip"));
-    tile(c, cellBox(2), "Debug", hp.lowNow() ? "Low power" : hp.wifi == "off" ? "No Wi-Fi" : hp.hot > 80 ? "Too hot" : "All good", hp.lowNow() || hp.wifi == "off" || hp.hot > 80 ? RED : GREEN);
-    tile(c, cellBox(3), "Restart", "Tiny Tina", WHITE);
+    const std::string wifiLabel = hp.wifi == "home" ? (!hp.wifiSsid.empty() ? hp.wifiSsid : "Home") : hp.wifi == "hotspot" ? "Hotspot" : "Off";
+    tile(c, cellBox(0), "Wi-Fi", wifiLabel.c_str(), hp.wifi == "off" ? RED : TEAL, false, 2, hp.wifi == "home" ? 1 : 0);
+    tile(c, cellBox(1), "Device", deviceName.c_str(), WHITE);
+    updateTile(c);
     static const struct { const char* says; Rgb colour; } pins[] = {{"Tap to enter", WHITE}, {"Saved", WHITE}, {"Correct", GREEN}, {"Wrong", RED}, {"Try in a minute", AMBER}, {"Off on comma", FAINT}};
-    tile(c, cellBox(4), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour); const bool heard = d.answers && !hp.comma.empty();
-    truck = d.mode == Drive::DEMO ? "The demo is playing: turn it off to see the truck" : d.mode == Drive::LIVE ? "The comma is sending the truck's numbers"
-          : heard ? "A-ICBM isn't running: is the truck on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: for a drive, switch Wi-Fi to Hotspot" : "Waiting for the comma to join Tina's Wi-Fi";
-    if (d.mode == Drive::DEMO) tile(c, cellBox(5), "Truck link", "Demo", AMBER);
-    else if (d.mode == Drive::LIVE) tile(c, cellBox(5), "Truck link", "Connected", GREEN);
-    else tile(c, cellBox(5), "Truck link", heard ? "Comma only" : "No comma", heard ? AMBER : FAINT);
+    tile(c, cellBox(3), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour); const bool heard = d.answers && !hp.comma.empty();
+    truck = d.mode == Drive::DEMO ? "The demo is playing: turn it off to see the vehicle" : d.mode == Drive::LIVE ? "The comma is sending live vehicle data"
+          : heard ? "A-ICBM isn't running: is the vehicle on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: for a drive, switch Wi-Fi to Hotspot" : "Waiting for the comma to join this hotspot";
+    if (d.mode == Drive::DEMO) tile(c, cellBox(4), "Comma link", "Demo", AMBER);
+    else if (d.mode == Drive::LIVE) tile(c, cellBox(4), "Comma link", "Connected", GREEN);
+    else tile(c, cellBox(4), "Comma link", heard ? "Comma only" : "No comma", heard ? AMBER : FAINT);
 
-    updateTile(c); tile(c, cellBox(7), at("demo").name, shown(at("demo")), get("demo") ? AMBER : WHITE, false, 2, get("demo"));
+    tile(c, cellBox(5), at("flip").name, shown(at("flip")), WHITE, false, 2, get("flip"));
+    tile(c, cellBox(6), at("demo").name, shown(at("demo")), get("demo") ? AMBER : WHITE, false, 2, get("demo"));
+    tile(c, cellBox(7), "Debug", hp.lowNow() ? "Low power" : hp.wifi == "off" ? "No Wi-Fi" : hp.hot > 80 ? "Too hot" : "All good", hp.lowNow() || hp.wifi == "off" || hp.hot > 80 ? RED : GREEN);
+    tile(c, cellBox(8), "Restart", deviceName.c_str(), WHITE);
   } else debug(c, d, h, hp);
   if (asking()) ask(c);
 }
@@ -365,14 +381,18 @@ void Settings::pad(Canvas& c) const {
 }
 
 void Settings::ask(Canvas& c) const {
-  if (typing()) { pad(c); return; }
+  if (question == PIN) { pad(c); return; }
+  if (question == KEYBOARD) { drawKeyboard(c); return; }
   if (question == PICK) { drawPick(c); return; }
   if (question == UPDATES) { drawUpdates(c); return; }
   if (question == CONFIRM_UPDATE) { drawUpdateConfirm(c); return; }
-  static const struct { const char *title, *one, *two, *yes; Rgb colour; } say[4] = {
-      {}, {"Switch to Hotspot?", "The comma can join Tina for a drive.", "Tina leaves your home Wi-Fi, so updates have to wait.", "Hotspot", TEAL},
-      {"Switch to Home?", "Tina joins your home Wi-Fi, for updates.", "The comma can't join Tina until you switch back.", "Home", TEAL},
-      {"Restart Tiny Tina?", "It's back in about 11 seconds,", "and starts in Hotspot mode.", "Restart", AMBER}};
+  if (question == WIFI) { drawWifiHub(c); return; }
+  if (question == DEVICE) { drawDeviceHub(c); return; }
+  const std::string restartTitle = "Restart " + deviceName + "?";
+  const struct { const char *title, *one, *two, *yes; Rgb colour; } say[4] = {
+      {}, {"Switch to Hotspot?", "The comma can join this hotspot for a drive.", "Leaves your home Wi-Fi, so updates have to wait.", "Hotspot", TEAL},
+      {"Switch to Home?", "Joins your home Wi-Fi, for updates.", "The comma can't join until you switch back.", "Home", TEAL},
+      {restartTitle.c_str(), "It's back in about 11 seconds,", "and starts in Hotspot mode.", "Restart", AMBER}};
   const auto& s = say[question];
   for (int x = 454; x < c.w; x++) { uint32_t* p = c.column(x); for (int y = 0; y < c.h; y++) p[y] = over(p[y], 0, 178); }
   c.box(ASK_X, ASK_Y, ASK_W, ASK_H, 18, {24, 30, 38}, 1, 2, {92, 106, 124});
@@ -385,10 +405,13 @@ void Settings::ask(Canvas& c) const {
 
 // ===== taps =====
 bool Settings::buttonAt(int page, float x, float y, Box& b) const {
-  if (typing()) { const int k = padAt(x, y); if (k >= 0) b = padKey(k); return k >= 0 && (k != 11 || typed.size() >= 4); }
+  if (question == PIN) { const int k = padAt(x, y); if (k >= 0) b = padKey(k); return k >= 0 && (k != 11 || typed.size() >= 4); }
+  if (question == KEYBOARD) return keyboardButton(x, y, b);
   if (question == PICK) return pickAt(x, y, b) != -2;
   if (question == UPDATES) return updateButton(x, y, b);
   if (question == CONFIRM_UPDATE) return updateConfirmButton(x, y, b);
+  if (question == WIFI) return wifiHubButton(x, y, b);
+  if (question == DEVICE) return deviceHubButton(x, y, b);
   if (asking()) {
     if (y < YES_Y || y > YES_Y + 86) return false;
     const float no = ASK_X + 16, yes = ASK_X + ASK_W - 16 - YES_W;
@@ -398,7 +421,7 @@ bool Settings::buttonAt(int page, float x, float y, Box& b) const {
   if (const int t = tabAt(x, y); t >= 0) { b = {LEFT_ + t * 179.2f, 8, 171.2f, 46, 11}; return true; }
   if (x < LEFT_ || x > RIGHT_ || y < 60) return false;
   if (page <= 2) return commaButton(page, x, y, b);
-  if (page == 4) { const int k = cellAt(x, y); b = cellBox(k); return k < 8; }
+  if (page == 4) { const int k = cellAt(x, y); b = cellBox(k); return k < 9; }
   const int cell = quarter(x, y);
   if (page == 3 && cell > 3 && cell < 6) {
     b = whenBox(whenAt(x));
@@ -416,7 +439,7 @@ bool Settings::buttonAt(int page, float x, float y, Box& b) const {
 
 bool Settings::tap(int page, float x, float y, int& go) {
   note = nullptr;
-  if (typing()) {
+  if (question == PIN) {
     const int k = padAt(x, y);
     if (k == 12) forget();
     else if (k == 5) { if (!typed.empty()) typed.pop_back(); }
@@ -426,9 +449,12 @@ bool Settings::tap(int page, float x, float y, int& go) {
     } else if (k >= 0 && typed.size() < 8) typed += (char)(k < 5 ? '1' + k : k == 10 ? '0' : '0' + k);
     return true;
   }
+  if (question == KEYBOARD) { tapKeyboard(x, y); return true; }
   if (question == PICK) { tapPick(x, y); return true; }
   if (question == UPDATES) { tapUpdates(x, y); return true; }
   if (question == CONFIRM_UPDATE) { tapUpdateConfirm(x, y); return true; }
+  if (question == WIFI) { tapWifiHub(x, y); return true; }
+  if (question == DEVICE) { tapDeviceHub(x, y); return true; }
   if (asking()) {
     const Question q = question;
     const bool yes = y >= YES_Y - 4 && y <= YES_Y + 90 && x >= ASK_X + ASK_W - 20 - YES_W && x <= ASK_X + ASK_W;
@@ -458,14 +484,18 @@ bool Settings::tap(int page, float x, float y, int& go) {
     } else { const int k = besideAt(x); next(at(BESIDE[k])); if (k) note = "There's no speaker yet"; }
     changed = true;
   } else if (page == 4) {
-    if (cell == 0) question = atHome ? TO_HOTSPOT : TO_HOME;
-    else if (cell == 1) { next(at("flip")); changed = true; }
-    else if (cell == 2) go = 5;
-    else if (cell == 3) question = RESTART;
-    else if (cell == 5) note = truck;
-    else if (cell == 6) question = UPDATES;
-    else if (cell == 4) { typed.clear(); question = PIN; }
-    else if (cell == 7) { next(at("demo")); changed = true; }
+    if (cell == 0) {
+      readSavedWifi(); wifiSub = 0; wifiPage = 0; question = WIFI;
+      if (atHome && wifiScan.empty() && wifiScanState != "scanning") { wifiScanAsked = true; wifiScanState = "scanning"; }
+    }
+    else if (cell == 1) question = DEVICE;
+    else if (cell == 2) question = UPDATES;
+    else if (cell == 3) { typed.clear(); question = PIN; }
+    else if (cell == 4) note = truck;
+    else if (cell == 5) { next(at("flip")); changed = true; }
+    else if (cell == 6) { next(at("demo")); changed = true; }
+    else if (cell == 7) go = 5;
+    else if (cell == 8) question = RESTART;
   } else if (y < 104) panel = partAt(x);
   if (changed) save();
   return true;

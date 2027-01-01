@@ -400,8 +400,8 @@ void drawLooking(Canvas& c, const Drive& d, const Health& hp, float cats) {
   const char *title, *a, *b;
   if (d.answers) { title = "The comma is here"; a = "But A-ICBM isn't running."; b = "Is its USB adapter plugged in?"; }
   else if (!wifi) { title = "Getting on Wi-Fi"; a = home ? "Looking for your home Wi-Fi" : "The hotspot is starting"; b = home ? "It switches to Hotspot if it can't" : "It takes a few seconds"; }
-  else if (home) { title = "Looking for the comma"; a = "Tina is on your home Wi-Fi."; b = "It shows up when it's on there too"; }
-  else { title = "Looking for the comma"; a = "It joins Tina soon after"; b = "you turn the truck on"; }
+  else if (home) { title = "Looking for the comma"; a = "Connected to your home Wi-Fi."; b = "It shows up when it's on there too"; }
+  else { title = "Looking for the comma"; a = "It joins this hotspot soon after"; b = "you turn the vehicle on"; }
   c.text(1066, 38, title, 29, d.answers ? AMBER : WHITE, true, LEFT);
   c.text(1066, 82, a, 22, SOFT, false, LEFT); c.text(1066, 112, b, 22, SOFT, false, LEFT);
   snprintf(t, sizeof t, "%d:%02d", (int)d.away / 60, (int)d.away % 60);

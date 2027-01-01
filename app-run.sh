@@ -9,7 +9,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs --exclude shot.cpp -cf - *.cpp *.h | limactl 
 	mkdir -p $HOME/app && cd $HOME/app && tar xf - &&
 	G=$HOME/out/host/bin/aarch64-buildroot-linux-gnu-g++ && Y=$($G -print-sysroot) &&
 	$G -std=c++20 -O3 -mcpu=cortex-a72 -ffast-math -fno-finite-math-only -Wall -Wextra -o tina \
-		main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp \
+		main.cpp screen.cpp panel.cpp road.cpp canvas.cpp drive.cpp history.cpp settings.cpp updates.cpp setup.cpp views.cpp waking.cpp simple.cpp map.cpp area.cpp live.cpp link.cpp reverse.cpp lanes.cpp orders.cpp menu.cpp comma.cpp \
 		-I$Y/usr/include/libdrm -ldrm -lpthread >&2 && cat tina' > ../out/app/tina
 cp assets.bin ../out/app/
 cp fonts/*.ttf ../out/app/fonts/

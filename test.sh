@@ -64,6 +64,26 @@ ok "every home network is there" '[ "$(grep -c "^network" "$t/w.conf")" = 3 ]'
 ok "open network" '[ "$(grep -c "key_mgmt=NONE" "$t/w.conf")" = 1 ]'
 printf 'name=comma\npassword=password2\n' > "$t/wifi/hotspot"
 ok "hotspot" 'wifi hotspot && grep -q "^ssid2=636f6d6d61$" "$t/w.conf" && grep -qE "^wpa_psk=[0-9a-f]+$" "$t/w.conf" && grep -q "^hw_mode=a$" "$t/w.conf" && ! grep -q password2 "$t/w.conf"'
+cat > "$t/scan.raw" <<'EOF'
+BSS aa:bb:cc:dd:ee:01(on wlan0)
+	signal: -72.00 dBm
+	capability: ESS Privacy
+	SSID: Garage WiFi
+BSS aa:bb:cc:dd:ee:02(on wlan0)
+	signal: -48.00 dBm
+	capability: ESS
+	RSN:	 * Version: 1
+	SSID: Garage WiFi
+BSS aa:bb:cc:dd:ee:03(on wlan0)
+	signal: -60.00 dBm
+	capability: ESS
+	SSID: OpenCafe
+BSS aa:bb:cc:dd:ee:04(on wlan0)
+	signal: -50.00 dBm
+	capability: ESS
+	SSID: 
+EOF
+ok "wifi scan parses, deduplicates, and sorts" 'out=$(PATH=$bin busybox sh "$here/board/overlay/usr/sbin/tina-wifi" scan-parse < "$t/scan.raw"); [ "$(printf "%s\n" "$out" | wc -l)" = 2 ] && [ "$(printf "%s\n" "$out" | head -n1)" = "$(printf -- "-48\t1\tGarage WiFi")" ] && [ "$(printf "%s\n" "$out" | tail -n1)" = "$(printf -- "-60\t0\tOpenCafe")" ]'
 # the app, or the plain screen if it can't stay up
 mkdir -p "$t/app" "$t/fake" "$t/run"
 printf '#!/bin/sh\nexit 1\n' > "$t/app/tina"
