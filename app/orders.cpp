@@ -1,16 +1,16 @@
 #include "orders.h"
 
-static const float SETTLE = 0.6f;   // for a few taps on plus in a row
-static const float ANSWER = 3;      // the server's answer; it is asked over Wi-Fi
-static const float CONFIRM = 4;     // A-ICBM looks once a second
+static const float SETTLE = 0.5f;   // after the last tap on plus or minus: shorter, and slow tapping goes out in pieces
+static const float ANSWER = 3;      // the server's answer
+static const float CONFIRM = 4;     // A-ICBM looks for it itself: ten times a second, once with an older aicbm_link.py
 
 bool Orders::busy() const { return any(want) || any(sent); }
 
-void Orders::ask(What what, int value) {
+void Orders::ask(What what, int value, bool now) {
   if (what == PAUSE && value) { clear(want); clear(sent); }
   if (what == AUTO) { want[OFFSET].reset(); want[SPEED].reset(); }  // they were for how it was before
   want[what] = value;
-  sendAt = clock + (what == OFFSET || what == SPEED ? SETTLE : 0);
+  sendAt = clock + (!now && (what == OFFSET || what == SPEED) ? SETTLE : 0);
 }
 
 int Orders::due(std::string& f, bool& setting) {

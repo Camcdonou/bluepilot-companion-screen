@@ -28,9 +28,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from typing import Any
 
-BRIDGE_VERSION = "0.4.6"
+BRIDGE_VERSION = "0.5.0"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -273,6 +274,7 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
     print(f"[bp-bt] client connected: {peer} chunk={snd_mtu}", flush=True)
     conn.settimeout(10.0)
     buf = b""
+    packer = zlib.compressobj(6)  # one for the whole connection: most of an answer was in the one before
     handled = 0
     reason = "eof"
     try:
@@ -312,7 +314,12 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
                 else:
                     code, out = 404, {"error": "upstream companion_server not running"}
 
-            reply = json.dumps({"id": req_id, "code": code, "body": out}, separators=(",", ":")).encode("utf-8") + b"\n"
+            reply = json.dumps({"id": req_id, "code": code, "body": out}, separators=(",", ":")).encode("utf-8")
+            if req.get("z") == 1:  # asked for by screens that can read it
+                packed = packer.compress(reply) + packer.flush(zlib.Z_SYNC_FLUSH)
+                reply = b"Z" + struct.pack("<I", len(packed)) + packed
+            else:
+                reply += b"\n"
             for off in range(0, len(reply), snd_mtu):
                 part = reply[off:off + snd_mtu]
                 sent = 0

@@ -96,8 +96,8 @@ void Panel::down(float x, float y) {
   if (drive.mode == Drive::LIVE) {
     if (held == PAUSE) orders.ask(Orders::PAUSE, drive.paused);
     else if (held == AUTO) orders.ask(Orders::AUTO, drive.automatic);
-    else if (drive.automatic) { orders.ask(Orders::OFFSET, drive.offset); preset.tapped(drive); }
-    else orders.ask(Orders::SPEED, drive.set);
+    else if (drive.automatic) { orders.ask(Orders::OFFSET, drive.offset, held >= FIRST); preset.tapped(drive); }
+    else orders.ask(Orders::SPEED, drive.set, held >= FIRST);
   }
   if (held != PAUSE) history.pressed(drive, held < FIRST ? names[held] : "Shortcut");
 }

@@ -2,10 +2,12 @@
 #include "bp_rfcomm.h"
 
 #include <errno.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <chrono>
@@ -141,11 +143,45 @@ static bool sendAll(int fd, const std::string& line, double timeoutS, int* errOu
   return true;
 }
 
-static bool recvLine(int fd, std::string& buf, std::string& out, double idleTimeoutS, int* errOut = nullptr, double maxTotalS = 15.0) {
+// Answers come packed, each building on the ones before it. An add-on from before that sends plain lines.
+struct Unpacker {
+  z_stream z = {};
+  bool ok = inflateInit(&z) == Z_OK;
+  ~Unpacker() { if (ok) inflateEnd(&z); }
+  bool open(const char* data, size_t n, std::string& out) {
+    out.clear();
+    z.next_in = (Bytef*)data; z.avail_in = (uInt)n;
+    while (ok) {
+      char t[8192];
+      z.next_out = (Bytef*)t; z.avail_out = sizeof t;
+      const int r = inflate(&z, Z_SYNC_FLUSH);
+      if (r != Z_OK && r != Z_BUF_ERROR) break;
+      out.append(t, sizeof t - z.avail_out);
+      if (out.size() > MOST) break;
+      if (z.avail_out) return !z.avail_in;
+    }
+    return false;
+  }
+  static const size_t MOST = 512 * 1024;
+};
+
+static bool recvAnswer(int fd, Unpacker& unpack, std::string& buf, std::string& out, double idleTimeoutS, int* errOut = nullptr, double maxTotalS = 15.0) {
   const double hardUntil = rNow() + std::max(idleTimeoutS, maxTotalS);
   double idleUntil = rNow() + idleTimeoutS;
   for (;;) {
-    if (const size_t nl = buf.find('\n'); nl != std::string::npos) {
+    if (!buf.empty() && buf[0] == 'Z') {
+      if (buf.size() >= 5) {
+        const auto b = [&](int i) { return (size_t)(uint8_t)buf[i]; };
+        const size_t n = b(1) | b(2) << 8 | b(3) << 16 | b(4) << 24;
+        if (n > Unpacker::MOST) { if (errOut) *errOut = EMSGSIZE; return false; }
+        if (buf.size() >= 5 + n) {
+          const bool good = unpack.open(buf.data() + 5, n, out);
+          buf.erase(0, 5 + n);
+          if (!good && errOut) *errOut = EBADMSG;
+          return good;
+        }
+      }
+    } else if (const size_t nl = buf.find('\n'); nl != std::string::npos) {
       out = buf.substr(0, nl);
       buf.erase(0, nl + 1);
       return true;
@@ -163,6 +199,16 @@ static bool recvLine(int fd, std::string& buf, std::string& out, double idleTime
     } else if (n == 0) { if (errOut) *errOut = 0; return false; }
     else if (errno != EAGAIN && errno != EINTR) { if (errOut) *errOut = errno; return false; }
   }
+}
+
+// For trying it at a desk: bp_rfcomm_bridge.py --tcp <port>
+static int deskConnect(int port) {
+  const int fd = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in to = {};
+  to.sin_family = AF_INET; to.sin_port = htons((uint16_t)port); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (fd >= 0 && connect(fd, (sockaddr*)&to, sizeof to) == 0) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); return fd; }
+  if (fd >= 0) close(fd);
+  return -1;
 }
 
 static int l2capConnect(const std::string& mac, uint8_t addrType, double timeoutS) {
@@ -216,8 +262,9 @@ void BpRfcomm::loop() {
       continue;
     }
 
-    int fd = l2capConnect(mac, addrType, 3.0);
-    if (fd < 0) fd = l2capConnect(mac, addrType == 2 ? 1 : 2, 2.0);
+    const char* desk = getenv("BP_RFCOMM_TCP");
+    int fd = desk ? deskConnect(atoi(desk)) : l2capConnect(mac, addrType, 3.0);
+    if (fd < 0 && !desk) fd = l2capConnect(mac, addrType == 2 ? 1 : 2, 2.0);
     if (fd < 0) {
       // Optional add-on not installed or comma asleep — quiet backoff (wakes early if BLE connects to a new MAC)
       for (int i = 0; i < 80 && !quit && !resetReq && !wakeReq; i++)
@@ -240,9 +287,10 @@ void BpRfcomm::loop() {
            name.c_str(), mac.c_str(), (int)addrType, (unsigned)L2CAP_PSM, (unsigned)sndMtu, (unsigned)rcvMtu);
 
     std::string rxBuf;
+    Unpacker unpack;
     auto rpc = [&](const std::string& op, const std::string& bodyJson, Json& repOut, int& codeOut, double timeoutS = 2.0) -> bool {
       const int id = ++reqId;
-      std::string line = "{\"id\":" + std::to_string(id) + ",\"op\":\"" + op + "\"";
+      std::string line = "{\"id\":" + std::to_string(id) + ",\"z\":1,\"op\":\"" + op + "\"";
       if (!bodyJson.empty()) line += ",\"body\":" + bodyJson;
       line += "}\n";
       int err = -1;
@@ -251,7 +299,7 @@ void BpRfcomm::loop() {
         return false;
       }
       std::string resp;
-      if (!recvLine(fd, rxBuf, resp, timeoutS, &err)) {
+      if (!recvAnswer(fd, unpack, rxBuf, resp, timeoutS, &err)) {
         printf("bp-l2cap: %s recv failed err=%d rxBuf=%zu\n", op.c_str(), err, rxBuf.size());
         return false;
       }

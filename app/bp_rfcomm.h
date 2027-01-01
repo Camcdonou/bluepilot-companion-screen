@@ -1,5 +1,5 @@
-// Optional Tier 2 Bluetooth RFCOMM client (channel 22) speaking newline-delimited JSON
-// with comma/bp_rfcomm_bridge.py for full map, A-ICBM controls, and vehicle CAN telemetry over Bluetooth.
+// Optional Tier 2 Bluetooth RFCOMM client (channel 22) asking in JSON lines
+// (the answers come packed) from comma/bp_rfcomm_bridge.py for full map, A-ICBM controls, and vehicle CAN telemetry over Bluetooth.
 #pragma once
 #include <atomic>
 #include <mutex>

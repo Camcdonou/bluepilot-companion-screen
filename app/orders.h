@@ -10,7 +10,9 @@
 class Orders {
  public:
   enum What { OFFSET, SPEED, AUTO, PAUSE, KINDS };
-  void ask(What what, int value);              // plus and minus wait a moment for the next tap; pausing goes before everything
+  // Plus and minus wait until the tapping stops, and then go as one. now: for a key that says it all in one tap.
+  // Pausing goes before everything.
+  void ask(What what, int value, bool now = false);
   // A-ICBM can have an amount over the limit for streets and one for highways. Then it takes no other, and
   // plus and minus change the setting for the road you are on. key: that setting, or empty.
   void road(const std::string& key, const std::string& menuVersion) { roadKey = key; ver = menuVersion; }
