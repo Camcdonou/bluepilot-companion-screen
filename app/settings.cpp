@@ -314,6 +314,7 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
   where = d.mode == Drive::DEMO ? DEMO : where == DEMO ? AWAY : where;
   syncUpdate(hp, d);
   syncWifi(hp);
+  syncBt(hp);
   numbersColumn(c, d);
   drawTabs(c, (float)TAB_OF[page], (float)page);
   if (page <= 2) {
@@ -334,20 +335,27 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
   } else if (page == 4) {
     const std::string wifiLabel = hp.wifi == "home" ? (!hp.wifiSsid.empty() ? hp.wifiSsid : "Home") : hp.wifi == "hotspot" ? "Hotspot" : "Off";
     tile(c, cellBox(0), "Wi-Fi", wifiLabel.c_str(), hp.wifi == "off" ? RED : TEAL, false, 2, hp.wifi == "home" ? 1 : 0);
-    tile(c, cellBox(1), "Device", deviceName.c_str(), WHITE);
+    const std::string btLabel = hp.bt == "paired" ? hp.btSays : hp.bt == "ready" ? "Ready" : hp.btSays;
+    const Rgb btColor = hp.bt == "paired" ? GREEN : hp.bt == "ready" ? TEAL : FAINT;
+    tile(c, cellBox(1), "Bluetooth", btLabel.c_str(), btColor);
     updateTile(c);
+    tile(c, cellBox(3), "Device", deviceName.c_str(), WHITE);
     static const struct { const char* says; Rgb colour; } pins[] = {{"Tap to enter", WHITE}, {"Saved", WHITE}, {"Correct", GREEN}, {"Wrong", RED}, {"Try in a minute", AMBER}, {"Off on comma", FAINT}};
-    tile(c, cellBox(3), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour); const bool heard = d.answers && !hp.comma.empty();
+    tile(c, cellBox(4), "Control PIN", pins[hp.pin].says, pins[hp.pin].colour);
+    const bool heard = d.answers && !hp.comma.empty();
+    const bool bleParked = !d.answers && hp.comma.rfind("BLE", 0) == 0;
     truck = d.mode == Drive::DEMO ? "The demo is playing: turn it off to see the vehicle" : d.mode == Drive::LIVE ? "The comma is sending live vehicle data"
-          : heard ? "A-ICBM isn't running: is the vehicle on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: for a drive, switch Wi-Fi to Hotspot" : "Waiting for the comma to join this hotspot";
-    if (d.mode == Drive::DEMO) tile(c, cellBox(4), "Comma link", "Demo", AMBER);
-    else if (d.mode == Drive::LIVE) tile(c, cellBox(4), "Comma link", "Connected", GREEN);
-    else tile(c, cellBox(4), "Comma link", heard ? "Comma only" : "No comma", heard ? AMBER : FAINT);
+          : bleParked ? "Connected to BluePilot over Bluetooth (ignition off)"
+          : heard ? "A-ICBM isn't running: is the vehicle on, and its USB adapter in?" : hp.wifi == "home" ? "No comma here: pair over Bluetooth or switch Wi-Fi to Hotspot" : "Waiting for the comma to connect";
+    if (d.mode == Drive::DEMO) tile(c, cellBox(5), "Comma link", "Demo", AMBER);
+    else if (d.mode == Drive::LIVE) tile(c, cellBox(5), "Comma link", "Connected", GREEN);
+    else if (bleParked) tile(c, cellBox(5), "Comma link", "Parked", TEAL);
+    else tile(c, cellBox(5), "Comma link", heard ? "Comma only" : "No comma", heard ? AMBER : FAINT);
 
-    tile(c, cellBox(5), at("flip").name, shown(at("flip")), WHITE, false, 2, get("flip"));
-    tile(c, cellBox(6), at("demo").name, shown(at("demo")), get("demo") ? AMBER : WHITE, false, 2, get("demo"));
-    tile(c, cellBox(7), "Debug", hp.lowNow() ? "Low power" : hp.wifi == "off" ? "No Wi-Fi" : hp.hot > 80 ? "Too hot" : "All good", hp.lowNow() || hp.wifi == "off" || hp.hot > 80 ? RED : GREEN);
-    tile(c, cellBox(8), "Restart", deviceName.c_str(), WHITE);
+    tile(c, cellBox(6), at("flip").name, shown(at("flip")), WHITE, false, 2, get("flip"));
+    tile(c, cellBox(7), at("demo").name, shown(at("demo")), get("demo") ? AMBER : WHITE, false, 2, get("demo"));
+    tile(c, cellBox(8), "Debug", hp.lowNow() ? "Low power" : hp.wifi == "off" ? "No Wi-Fi" : hp.hot > 80 ? "Too hot" : "All good", hp.lowNow() || hp.wifi == "off" || hp.hot > 80 ? RED : GREEN);
+    tile(c, cellBox(9), "Restart", deviceName.c_str(), WHITE);
   } else debug(c, d, h, hp);
   if (asking()) ask(c);
 }
@@ -387,12 +395,14 @@ void Settings::ask(Canvas& c) const {
   if (question == UPDATES) { drawUpdates(c); return; }
   if (question == CONFIRM_UPDATE) { drawUpdateConfirm(c); return; }
   if (question == WIFI) { drawWifiHub(c); return; }
+  if (question == BLUETOOTH) { drawBtHub(c); return; }
+  if (question == BT_CODE) { drawBtCode(c); return; }
   if (question == DEVICE) { drawDeviceHub(c); return; }
   const std::string restartTitle = "Restart " + deviceName + "?";
   const struct { const char *title, *one, *two, *yes; Rgb colour; } say[4] = {
       {}, {"Switch to Hotspot?", "The comma can join this hotspot for a drive.", "Leaves your home Wi-Fi, so updates have to wait.", "Hotspot", TEAL},
       {"Switch to Home?", "Joins your home Wi-Fi, for updates.", "The comma can't join until you switch back.", "Home", TEAL},
-      {restartTitle.c_str(), "It's back in about 11 seconds,", "and starts in Hotspot mode.", "Restart", AMBER}};
+      {restartTitle.c_str(), "It's back in about 11 seconds,", "and reconnects automatically.", "Restart", AMBER}};
   const auto& s = say[question];
   for (int x = 454; x < c.w; x++) { uint32_t* p = c.column(x); for (int y = 0; y < c.h; y++) p[y] = over(p[y], 0, 178); }
   c.box(ASK_X, ASK_Y, ASK_W, ASK_H, 18, {24, 30, 38}, 1, 2, {92, 106, 124});
@@ -411,6 +421,8 @@ bool Settings::buttonAt(int page, float x, float y, Box& b) const {
   if (question == UPDATES) return updateButton(x, y, b);
   if (question == CONFIRM_UPDATE) return updateConfirmButton(x, y, b);
   if (question == WIFI) return wifiHubButton(x, y, b);
+  if (question == BLUETOOTH) return btHubButton(x, y, b);
+  if (question == BT_CODE) return btCodeButton(x, y, b);
   if (question == DEVICE) return deviceHubButton(x, y, b);
   if (asking()) {
     if (y < YES_Y || y > YES_Y + 86) return false;
@@ -421,7 +433,7 @@ bool Settings::buttonAt(int page, float x, float y, Box& b) const {
   if (const int t = tabAt(x, y); t >= 0) { b = {LEFT_ + t * 179.2f, 8, 171.2f, 46, 11}; return true; }
   if (x < LEFT_ || x > RIGHT_ || y < 60) return false;
   if (page <= 2) return commaButton(page, x, y, b);
-  if (page == 4) { const int k = cellAt(x, y); b = cellBox(k); return k < 9; }
+  if (page == 4) { const int k = cellAt(x, y); b = cellBox(k); return k >= 0 && k < 10; }
   const int cell = quarter(x, y);
   if (page == 3 && cell > 3 && cell < 6) {
     b = whenBox(whenAt(x));
@@ -454,6 +466,8 @@ bool Settings::tap(int page, float x, float y, int& go) {
   if (question == UPDATES) { tapUpdates(x, y); return true; }
   if (question == CONFIRM_UPDATE) { tapUpdateConfirm(x, y); return true; }
   if (question == WIFI) { tapWifiHub(x, y); return true; }
+  if (question == BLUETOOTH) { tapBtHub(x, y); return true; }
+  if (question == BT_CODE) { tapBtCode(x, y); return true; }
   if (question == DEVICE) { tapDeviceHub(x, y); return true; }
   if (asking()) {
     const Question q = question;
@@ -488,14 +502,18 @@ bool Settings::tap(int page, float x, float y, int& go) {
       readSavedWifi(); wifiSub = 0; wifiPage = 0; question = WIFI;
       if (atHome && wifiScan.empty() && wifiScanState != "scanning") { wifiScanAsked = true; wifiScanState = "scanning"; }
     }
-    else if (cell == 1) question = DEVICE;
+    else if (cell == 1) {
+      btPage = 0; question = BLUETOOTH;
+      if (btState == "ready" && btScan.empty() && btScanState != "scanning") { btScanAsked = true; btScanState = "scanning"; }
+    }
     else if (cell == 2) question = UPDATES;
-    else if (cell == 3) { typed.clear(); question = PIN; }
-    else if (cell == 4) note = truck;
-    else if (cell == 5) { next(at("flip")); changed = true; }
-    else if (cell == 6) { next(at("demo")); changed = true; }
-    else if (cell == 7) go = 5;
-    else if (cell == 8) question = RESTART;
+    else if (cell == 3) question = DEVICE;
+    else if (cell == 4) { typed.clear(); question = PIN; }
+    else if (cell == 5) note = truck;
+    else if (cell == 6) { next(at("flip")); changed = true; }
+    else if (cell == 7) { next(at("demo")); changed = true; }
+    else if (cell == 8) go = 5;
+    else if (cell == 9) question = RESTART;
   } else if (y < 104) panel = partAt(x);
   if (changed) save();
   return true;

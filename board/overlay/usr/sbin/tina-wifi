@@ -16,6 +16,7 @@ scramble() { wpa_passphrase "$1" "$2" | sed -n 's/^[[:space:]]*psk=//p'; }
 say() { echo "$*" > /run/wifi-status.new; mv /run/wifi-status.new /run/wifi-status; }
 say_ssid() { printf '%s\n' "$1" > /run/wifi-ssid.new; mv /run/wifi-ssid.new /run/wifi-ssid; }
 scan_out=${SCAN:-/run/wifi-scan}
+bt_bond=${BT_BOND:-/data/tina/bp-bond}
 
 scan_parse() {
 	awk '
@@ -104,7 +105,8 @@ radio() {
 online() { iw dev wlan0 link | grep -q '^Connected' && ip -4 addr show dev wlan0 | grep -q inet; }
 
 # At home until the home Wi-Fi is out of reach, then back to the hotspot, so
-# driving off in the wrong mode sorts itself out.
+# driving off in the wrong mode sorts itself out. When paired over Bluetooth,
+# stay in Home mode so we quietly rejoin home Wi-Fi on return.
 watch() {
 	missing=0
 	while sleep 3; do
@@ -115,6 +117,7 @@ watch() {
 			missing=$((missing + 3)); say "home Looking for home Wi-Fi"
 			rm -f /run/wifi-ssid
 		fi
+		if [ -s "$bt_bond" ]; then missing=0; continue; fi
 		[ $missing -lt 45 ] || break
 	done
 	rm -f /run/wifi-watch.pid /run/wifi-ssid

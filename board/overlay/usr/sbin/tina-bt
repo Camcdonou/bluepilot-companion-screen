@@ -1,0 +1,112 @@
+#!/bin/sh
+# On-device Bluetooth (Pi 4 onboard Broadcom chip, BlueZ 5):
+#   tina-bt start       loads BT driver, starts dbus + bluetoothd, powers on hci0
+#   tina-bt scan        scans nearby BLE devices (highlighting BluePilot BP-XXXX) into /run/bt-scan
+#   tina-bt forget      clears the saved BluePilot pairing bond
+#   tina-bt status      "<state> <what's happening>"
+#   tina-bt scan-parse  parses `bluetoothctl devices` output into prioritized TSV lines
+state_out=${BT_STATE:-/run/bt-status}
+addr_out=${BT_ADDR:-/run/bt-addr}
+scan_out=${BT_SCAN:-/run/bt-scan}
+bond_file=${BT_BOND:-/data/tina/bp-bond}
+hci_dir=${BT_HCI:-/sys/class/bluetooth/hci0}
+
+say() { printf '%s\n' "$*" > "$state_out.new"; mv "$state_out.new" "$state_out"; }
+field() { tr -d '\r' < "$1" 2>/dev/null | sed -n "s/^$2=//p" | tail -n 1; }
+
+ready_status() {
+	if [ -s "$bond_file" ]; then
+		name=$(field "$bond_file" name)
+		say "paired ${name:-BluePilot}"
+	else
+		say "ready Ready"
+	fi
+}
+
+scan_parse() {
+	awk '
+	{
+		gsub(/\r/, "")
+		gsub(/\033\[[0-9;?]*[A-Za-z]/, "")
+		sub(/^.*Device /, "Device ")
+		if ($1 != "Device") next
+		mac = toupper($2)
+		if (mac !~ /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/) next
+		name = substr($0, index($0, $2) + length($2) + 1)
+		gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+		if (name == "") next
+		dashmac = mac; gsub(/:/, "-", dashmac)
+		if (toupper(name) == mac || toupper(name) == dashmac) next
+		prio = 0
+		lname = tolower(name)
+		if (name ~ /^BP-[0-9A-Fa-f]{4}$/) prio = 2
+		else if (index(lname, "bluepilot") > 0 || index(lname, "comma") > 0) prio = 1
+		if (!(mac in best) || prio > best_prio[mac]) {
+			best[mac] = name
+			best_prio[mac] = prio
+		}
+	}
+	END {
+		for (m in best) printf "%d\t%s\t%s\n", best_prio[m], m, best[m]
+	}
+	' | sort -t '	' -k1,1rn -k3,3
+}
+
+umask 077
+case "$1" in
+status)
+	cat "$state_out" 2>/dev/null || echo "off Starting" ;;
+scan-parse)
+	scan_parse ;;
+start)
+	say "off Starting"
+	mkdir -p /run/dbus /tmp/dbus /data/tina/bluetooth
+	for mod in bluetooth btbcm hci_uart rfcomm; do
+		modprobe "$mod" 2>/dev/null || true
+	done
+	i=0
+	until [ -e "$hci_dir" ]; do
+		i=$((i + 1))
+		[ $i -lt 80 ] || { say "off No Bluetooth radio"; exit 1; }
+		sleep 0.1
+	done
+	if [ ! -S /run/dbus/system_bus_socket ]; then
+		dbus-uuidgen --ensure 2>/dev/null || true
+		dbus-daemon --system || { say "off D-Bus failed"; exit 1; }
+	fi
+	if ! pidof bluetoothd >/dev/null 2>&1; then
+		setsid /usr/libexec/bluetooth/bluetoothd -n >/run/bluetoothd.log 2>&1 </dev/null &
+	fi
+	i=0
+	until bluetoothctl show 2>/dev/null | grep -q '^Controller '; do
+		i=$((i + 1))
+		[ $i -lt 50 ] || { say "off Bluetooth failed"; exit 1; }
+		sleep 0.1
+	done
+	bluetoothctl power on >/dev/null 2>&1 || true
+	if [ -r "$hci_dir/address" ]; then
+		tr '[:lower:]' '[:upper:]' < "$hci_dir/address" > "$addr_out.new"
+		mv "$addr_out.new" "$addr_out"
+	fi
+	ready_status ;;
+scan)
+	if [ ! -e "$hci_dir" ]; then
+		printf 'ERR No Bluetooth radio\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+		exit 1
+	fi
+	printf 'SCANNING\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+	bluetoothctl power on >/dev/null 2>&1 || true
+	bluetoothctl --timeout 6 scan le >/dev/null 2>&1 || true
+	if out=$(bluetoothctl devices 2>/dev/null); then
+		printf '%s\n' "$out" | scan_parse > "$scan_out.new"
+		mv "$scan_out.new" "$scan_out"
+	else
+		printf 'ERR Could not scan right now\n' > "$scan_out.new"; mv "$scan_out.new" "$scan_out"
+		exit 1
+	fi ;;
+forget)
+	rm -f "$bond_file"
+	if [ -e "$hci_dir" ]; then ready_status; else say "off No Bluetooth radio"; fi ;;
+*)
+	echo "tina-bt start | scan | forget | status" >&2; exit 1 ;;
+esac

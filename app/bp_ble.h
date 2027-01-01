@@ -1,0 +1,74 @@
+// Native BluePilot 8 BLE GATT client over BlueZ 5 D-Bus (Linux) with clean no-op stub on macOS host builds.
+#pragma once
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+
+#include "bp_crypto.h"
+#include "json.h"
+
+class BpBle {
+ public:
+  enum PairState { PAIR_IDLE, PAIR_WORKING, PAIR_OK, PAIR_FAIL };
+  struct PairStatus {
+    PairState state = PAIR_IDLE;
+    std::string message;
+    int seq = 0;  // increments on every status change
+  };
+  struct WriteReply {
+    int id = 0, code = 0;
+    Json body;
+  };
+
+  BpBle();
+  ~BpBle();
+
+  // Trigger 6-digit SPAKE2 pairing from Setup Hub.
+  void pair(const std::string& mac, const std::string& name, const std::string& digits6, const std::string& deviceName);
+  void forget();
+  PairStatus pairStatus() const;
+
+  // Data fed into Link when Wi-Fi companion_server.py is not active.
+  bool takeState(Json& out);
+  float silence() const;          // seconds since last live telemetry answer
+  bool connected() const;         // parked or live session active
+  bool live() const;              // driving session active
+  std::string label() const;      // e.g. "BLE · BP-4E9B" or "BLE · BP-4E9B (Parked)" or ""
+  bool takeMenu(Json& out);
+  bool takeValues(Json& out);
+  void watch(int everySeconds) { watchEvery = everySeconds; }
+
+  // Queue a setting change (fields JSON from Menu::due, e.g. "ver":"...","key":"...","value":true).
+  void sendSetting(int id, const std::string& fields);
+  bool takeSettingReply(WriteReply& out);
+
+ private:
+  void loop();
+  std::string bondPath() const;
+  void setPairStatus(PairState st, const std::string& msg);
+  void writeBtStatusFile(const std::string& line) const;
+
+  struct PairReq {
+    bool pending = false;
+    std::string mac, name, digits, deviceName;
+  };
+  struct WriteReq {
+    int id = 0;
+    std::string fields;
+  };
+
+  mutable std::mutex m;
+  PairReq pairReq;
+  PairStatus pairSt;
+  WriteReq writeReq;
+  WriteReply writeRep;
+  Json newestState, menuDoc, valuesDoc;
+  bool freshState = false;
+  double answeredAt = -1e9;
+  std::string connLabel;
+  std::atomic<bool> isConnected{false}, isLive{false}, forgetReq{false}, quit{false};
+  std::atomic<int> watchEvery{10};
+  std::thread worker;
+};

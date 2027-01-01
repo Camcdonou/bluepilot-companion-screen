@@ -19,6 +19,13 @@ int main(int n, char** v) {
     health.wifiSsid = "GarageWiFi";
     health.wifiScan = {{"GarageWiFi", -46, true}, {"Home-5G", -58, true}, {"GuestNet", -68, false}, {"Neighbors", -79, true}, {"ShopAP", -84, true}};
   }
+  health.bt = getenv("BT_PAIRED") ? "paired" : "ready";
+  health.btSays = getenv("BT_PAIRED") ? getenv("BT_PAIRED") : "Ready";
+  health.btAddr = "DC:A6:32:1A:2B:3C";
+  if (getenv("BT_DEMO")) {
+    health.btScan = {{"02:00:4E:E5:9E:B3", "BP-4E9B", 2}, {"02:00:AA:11:22:33", "BluePilot", 1}, {"6C:4A:85:10:22:99", "Ford SYNC", 0}};
+    health.btScanNews = 1;
+  }
   health.busy = 31; health.mhz = 1500; health.address = "192.168.4.1"; health.touchX = 1173; health.touchY = 161;
   health.memoryUsed = 137; health.memoryAll = 3855; health.filesUsed = 0.2f; health.filesAll = 487; health.card = 31; health.signal = getenv("HOME_WIFI") ? -46 : 0;
   for (int i = 0; i < 4; i++) health.cores[i] = 18 + i * 9;
