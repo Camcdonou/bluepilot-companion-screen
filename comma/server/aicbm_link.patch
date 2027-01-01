@@ -1,0 +1,66 @@
+diff --git a/bluepilot/aicbm/aicbm_daemon.py b/bluepilot/aicbm/aicbm_daemon.py
+index eee1fa2..8d10ede 100644
+--- a/bluepilot/aicbm/aicbm_daemon.py
++++ b/bluepilot/aicbm/aicbm_daemon.py
+@@ -12,6 +12,8 @@ By hand, from the openpilot folder with A-ICBM off, listening only (it can't sen
+ from __future__ import annotations
+ 
+ import argparse
++import os
++import runpy
+ import signal
+ import threading
+ import time
+@@ -29,6 +31,9 @@ from bluepilot.aicbm.runtime import AicbmParamsSync, CarGate, DashcamLock, Runti
+ from bluepilot.aicbm.scheduler import PressScheduler
+ 
+ ADAPTER_RETRY_S = 5.0
++# The companion's own files: its screens' connection, and the drive mode button after a start
++COMPANION_LINK = "/data/companion/aicbm_link.py"
++AUTO_ECO = "/data/companion/auto_eco.py"
+ 
+ 
+ def parse_gap_band_arg(text: str, kind: type) -> tuple:
+@@ -116,6 +121,12 @@ def _run_loop(
+     start_t = time.monotonic()
+     log = RunLog(args.log_dir)
+     report = Reporter(log, cfg, scheduler, gap_ctrl, link, start_t, args.status_interval_s)
++    companion = None
++    if not dry_run and params is not None and os.path.exists(COMPANION_LINK):
++        try:
++            companion = runpy.run_path(COMPANION_LINK)["attach"](runtime, reader, link, AUTO_ECO)
++        except Exception as exc:
++            log.line(f"[COMPANION] not loaded: {exc}")
+ 
+     transport = "panda" if isinstance(link, PandaFordLink) else f"slcan:{link.port}"
+     log.line(f"[AICBM] Starting on {transport} | {'DRY-RUN, sending nothing' if dry_run else 'LIVE-TX'} | services={reader.services}")
+@@ -167,6 +178,8 @@ def _run_loop(
+                         gap_ctrl.on_physical_gap(pressed_t)
+                 report.press(snap, cmd, tx_info)
+             report.status(snap, cmd)
++            if companion is not None:
++                companion.step(snap, cmd)
+         return False
+     finally:
+         log.line(f"[AICBM] Stopped. 0x083_rx={link.rx_083_count}, tx={link.tx_count}")
+diff --git a/bluepilot/aicbm/availability.py b/bluepilot/aicbm/availability.py
+index c1ed71a..eee8434 100644
+--- a/bluepilot/aicbm/availability.py
++++ b/bluepilot/aicbm/availability.py
+@@ -14,6 +14,7 @@ also turn on stock ICBM, Speed Limit Assist and openpilot's own set speed, which
+ """
+ from __future__ import annotations
+ 
++import os
+ from typing import Any
+ 
+ PROCESS = "bp_aicbm"
+@@ -32,6 +33,8 @@ def aicbm_enabled(CP: Any, has_longitudinal_control: bool, params: Any) -> bool:
+ 
+ def should_run(started: bool, params: Any, CP: Any) -> bool:
+   """For manager: while the car is on."""
++  if os.path.exists("/data/companion/aicbm_link.py"):  # the companion's screens show it while parked too
++    return params.get_bool(AICBM_ENABLED_PARAM)
+   return started and aicbm_enabled(CP, CP.openpilotLongitudinalControl, params)
+ 
+ 

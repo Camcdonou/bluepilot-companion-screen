@@ -9,25 +9,38 @@ It is a tiny read-only Linux image built with [Buildroot](https://buildroot.org)
 | Mode | Comma setup | What works |
 |---|---|---|
 | **Tier 1 — Native BluePilot 8 Bluetooth LE** *(default)* | **Zero install** — just open BluePilot *Settings → Companion → Pair* and enter the 6-digit code on the Pi | 10 Hz live driving HUD (speed, cruise, path/lanes, lead car, hybrid battery), full parked & driving comma settings, drive bookmarking. Both comma and Pi stay on normal Wi-Fi. |
-| **Tier 2 — Optional Comma Add-on (Bluetooth RFCOMM)** | **1-line install** (`comma/install.sh`, lives outside `/data/openpilot`) | Everything in Tier 1 **plus** GPS for the Pi's offline OpenStreetMap view, speed limits, blind-spot/steering/reverse cues, and bridges `companion_server.py` (A-ICBM live controls & vehicle CAN gauges) over Bluetooth RFCOMM channel 22. |
+| **Tier 2 — With our script on the comma** | **1-line install** (`comma/install.sh`) | Everything in Tier 1 **plus** A-ICBM live and its controls, the truck's gauges, GPS for the Pi's offline map, speed limits, and blind-spot, steering and reverse cues. |
 
 ### Pairing over Native BluePilot 8 Bluetooth (Tier 1)
 1. On your comma (BluePilot 8): open **Settings → Companion**, turn **Bluetooth** and **Live view while driving** ON, then tap **Pair** to display `BP-XXXX` and a 6-digit code.
 2. On the Pi screen: open **Menu → Setup → Bluetooth**, tap **Scan**, tap **`BP-XXXX`**, and enter the 6-digit code.
 3. Done! Bluetooth handles the comma link while Wi-Fi stays in station (Home) mode for OTA updates and SSH.
 
-### Optional Comma Add-on for Offline Map & Full Controls (Tier 2)
-On your comma over SSH — runs an interactive compatibility & version check wizard before installing (never modifies `/data/openpilot`, survives BluePilot updates):
+### Everything else, with one script (Tier 2)
+On a comma with a fresh BluePilot 8, over SSH and with the truck off, once BluePilot has finished building and has started:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash
 ```
 
-**What comes from where.** The drive itself (speed, lanes, lead, speed limits, blind spots, steering) is read by BluePilot's own code, the same that feeds its phone app. The add-on only adds what BluePilot doesn't have: A-ICBM, the truck's gauges, and the position for the map.
+It checks the comma first, then asks what it needs to know, and sets up:
+
+| What | Where |
+|---|---|
+| The Bluetooth link to the screen, a service | `/data/companion-bt` |
+| Our server (A-ICBM, the truck's gauges, map, settings), a service only the comma itself can reach | `/data/companion` |
+| A control PIN for the screen's buttons: you choose it, or keep the one you had | `/data/companion/control.pin` |
+| The A-ICBM hook, **only if you say yes**: a few lines in two of BluePilot's own files | `bluepilot/aicbm/` |
+
+Then type the PIN on the screen (menu, Setup, Control PIN), pair it if it isn't yet, and restart the comma once for the hook.
+
+**After a BluePilot update**, run it again: an update takes the hook out, and the script offers to put it back. Everything else stays. `--check` only looks and changes nothing. The gauges and A-ICBM are made for and tried on a 2025 Ford Maverick; what another truck doesn't say stays a dash. For road names, download a map in the comma's own settings.
+
+**What comes from where.** The drive itself (speed, lanes, lead, speed limits, blind spots, steering) is read by BluePilot's own code, the same that feeds its phone app. Our server only adds what BluePilot doesn't have: A-ICBM, the truck's gauges, and the position for the map.
 
 **Locked with the pairing.** The add-on's link is encrypted with a key made from the screen's BluePilot pairing. Until the first screen that can do this connects, older screens still get in; after that, only paired ones do. Forgetting the screen on the comma shuts it out of the add-on too, at its next connection. To let an older screen version in again, delete `/data/companion-bt/locked` on the comma, and pair the screen again if it says the comma won't lock the link.
 
-To remove it cleanly at any time:
+To remove all of it, the hook too (your PIN and favorites stay, unless you add `--purge`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash -s -- --uninstall
@@ -38,6 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-scree
 ```sh
 ./comma/install.sh --headless --check --json      # inspect installed version & compatibility
 ./comma/install.sh --headless --install --json    # verify compatibility, install/upgrade idempotently
+./comma/install.sh --headless --install --aicbm-hook --json  # the hook too: without this flag it is left out
 ./comma/install.sh --headless --install --dry-run --json
 ./comma/install.sh --headless --uninstall --json  # clean removal
 ```

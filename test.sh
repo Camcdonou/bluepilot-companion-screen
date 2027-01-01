@@ -220,7 +220,7 @@ try:
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
     c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
     r3 = json.loads(c.recv(4096).decode().splitlines()[0])
-    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.6.0"
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.7.0"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
@@ -260,6 +260,10 @@ assert plain() == b""                               # and now the open way is sh
 os.unlink(pairing); assert keys.read() == []        # BluePilot forgot it
 PY'
 
+# --- comma/server ---
+ok "our server" 'python3 -B "$here/comma/tests/test_server.py" >"$t/said" 2>&1 || { cat "$t/said"; false; }'
+ok "Eco after a start" 'python3 -B "$here/comma/tests/test_auto_eco.py" >"$t/said" 2>&1 || { cat "$t/said"; false; }'
+
 # --- comma/install.sh: compatibility check, headless install/upgrade/dry-run/uninstall, and JSON output ---
 ok "comma installer headless check, dry-run, install, idempotent noop, upgrade, and uninstall" 'python3 - "$here/comma/install.sh" "$here/comma" "$t" << "PY"
 import json, os, shutil, subprocess, sys
@@ -270,13 +274,15 @@ op_dir = os.path.join(tmp, "openpilot")
 params = os.path.join(tmp, "params")
 bp_bt = os.path.join(tmp, "bp-bt")
 sd_dir = os.path.join(tmp, "systemd")
+srv, data = os.path.join(tmp, "comma-srv"), os.path.join(tmp, "comma-data")
+os.makedirs(data)
 os.makedirs(os.path.join(op_dir, "common"), exist_ok=True)
 os.makedirs(os.path.join(op_dir, "bluepilot", "system", "bluetooth"), exist_ok=True)
 os.makedirs(params, exist_ok=True)
 open(os.path.join(op_dir, "common", "version.h"), "w").write("#define COMMA_VERSION \"0.9.8-bp8\"\n")
 
 env = dict(os.environ, BP_DEST=dest, BP_OPENPILOT=op_dir, BP_PARAMS=params,
-           BP_BT_STATE_DIR=bp_bt, BP_SYSTEMD_DIR=sd_dir, BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
+           BP_BT_STATE_DIR=bp_bt, BP_SYSTEMD_DIR=sd_dir, BP_SERVER_DEST=srv, BP_DATA=data, BP_AICBM_LOADS="true", BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
 
 def run(*args, extra_env=None):
     e = dict(env, **(extra_env or {}))
@@ -299,7 +305,7 @@ assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enab
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.0"
 assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
 assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
@@ -312,15 +318,15 @@ assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_rel
 open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "upgrade"
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.0"
 
 # 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
 bad_src = os.path.join(tmp, "bad_src")
-os.makedirs(bad_src, exist_ok=True)
+shutil.copytree(src_dir, bad_src, dirs_exist_ok=True)
 open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
 rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
 assert rc == 3 and not d["ok"] and not d["compatible"]
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.6.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.0"
 
 # 7. Headless uninstall removes add-on & unit while leaving openpilot intact
 rc, d = run("--headless", "--uninstall", "--json")
@@ -328,6 +334,8 @@ assert rc == 0 and d["ok"] and d["action"] == "uninstall"
 assert not os.path.exists(dest)
 assert not os.path.exists(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
 assert os.path.isdir(op_dir)
+assert sorted(os.listdir(srv)) == ["control.pin"]  # the driver keeps the PIN
+assert not os.path.exists(os.path.join(sd_dir, "bp-companion-server.service"))
 
 # 8. As on the comma: / is read-only until it is remounted, and systemctl can switch nothing off before that
 fake, running = os.path.join(tmp, "comma-bin"), os.path.join(tmp, "comma-runs")
@@ -338,6 +346,7 @@ for name, body in {
     "sudo": "[ \"$1\" = -n ] && shift; exec \"$@\"",
     "findmnt": "[ -w \"$BP_SYSTEMD_DIR\" ] && echo rw,relatime || echo ro,relatime",
     "mount": "case \"$*\" in *remount,rw*) m=755 ;; *) m=555 ;; esac; chmod $m \"$BP_SYSTEMD_DIR\" \"$BP_SYSTEMD_DIR/multi-user.target.wants\"",
+    "pgrep": "exit 1", "tmux": "exit 0",
     "systemctl": "case \"$1\" in is-active) [ -e \"$RUNNING\" ] ;; stop) [ -n \"${STUCK:-}\" ] || rm -f \"$RUNNING\" ;; disable) [ -w \"$BP_SYSTEMD_DIR\" ] || exit 1; case \"$*\" in *--now*) rm -f \"$RUNNING\" ;; esac ;; esac",
 }.items():
     with open(os.path.join(fake, name), "w") as f: f.write("#!/bin/bash\n" + body + "\n")
@@ -360,5 +369,70 @@ lay(True)
 rc, d = run("--headless", "--uninstall", "--json", extra_env=dict(comma, STUCK="1"))
 assert rc == 1 and not d["ok"] and os.path.exists(dest) and os.path.exists(unit)
 os.chmod(sd_dir, 0o755); os.chmod(wants, 0o755)
+
+# 9. A fresh BluePilot with A-ICBM: two files that look, where the patch touches them, as it expects
+def read(*at): return open(os.path.join(*at)).read()
+def write(text, *at):
+    os.makedirs(os.path.dirname(os.path.join(*at)), exist_ok=True)
+    with open(os.path.join(*at), "w") as f: f.write(text)
+def fresh():
+    shutil.rmtree(dest, ignore_errors=True); shutil.rmtree(srv, ignore_errors=True)
+    for f in os.listdir(sd_dir):
+        if f.endswith(".service"): os.remove(os.path.join(sd_dir, f))
+    files, name = {}, None
+    for line in read(src_dir, "server", "aicbm_link.patch").splitlines():
+        if line.startswith("--- a/"): name = line[6:]; files[name] = []
+        elif line.startswith("@@"):
+            start = int(line.split()[1][1:].split(",")[0])
+            files[name] += ["# filler %d" % n for n in range(len(files[name]) + 1, start)]
+        elif name and line[:1] in (" ", "-") and not line.startswith("--- "): files[name].append(line[1:])
+        elif name and line == "": files[name].append("")
+        elif line.startswith("diff "): name = None
+    for name, lines in files.items(): write("\n".join(lines) + "\n", op_dir, name)
+    write("", op_dir, "bluepilot/aicbm/scheduler.py")
+    return {name: read(op_dir, name) for name in files}
+def now(): return {name: read(op_dir, name) for name in clean}
+go = ("--headless", "--install", "--source", src_dir, "--json")
+clean = fresh(); assert len(clean) == 2
+write("1", params, "IsOffroad")
+rc, d = run(*go)  # without being asked for, the hook stays out
+assert rc == 0 and d["aicbm_hook"] == "fits" and now() == clean, d
+rc, d = run(*go, "--aicbm-hook")
+assert rc == 0 and d["ok"] and d["aicbm_hook"] == "in" and now() != clean, d
+pin = read(srv, "control.pin")
+assert len(pin.strip()) == 4 and pin.strip().isdigit() and os.stat(os.path.join(srv, "control.pin")).st_mode & 0o77 == 0
+assert all(read(srv, f) == read(src_dir, "server", f) for f in ("companion_server.py", "aicbm_link.py", "auto_eco.py"))
+rc, d = run(*go, "--aicbm-hook"); assert rc == 0 and d["action"] == "noop", d
+# one of our files changed: put right, though the version is the same, and the PIN stays
+write("old", srv, "companion_map.py"); write("[]", srv, "favorites.json")
+rc, d = run(*go); assert rc == 0 and d["action"] == "reinstall" and read(srv, "control.pin") == pin and read(srv, "companion_map.py") != "old"
+# a BluePilot update takes the hook out: seen, and put back
+for name, text in clean.items(): write(text, op_dir, name)
+rc, d = run("--headless", "--check", "--source", src_dir, "--json"); assert rc == 0 and d["aicbm_hook"] == "fits"
+rc, d = run(*go, "--aicbm-hook"); assert rc == 0 and d["aicbm_hook"] == "in"
+# the truck is on: nothing happens
+write("0", params, "IsOffroad"); had = now()
+for args in (("--headless", "--uninstall", "--source", src_dir, "--json"), go + ("--force",)):
+    rc, d = run(*args); assert rc == 1 and not d["ok"] and now() == had and os.path.exists(dest), d
+write("1", params, "IsOffroad")
+# all of it out again, BluePilot as it was; the PIN and the favorites stay, unless --purge
+rc, d = run("--headless", "--uninstall", "--source", src_dir, "--json")
+assert rc == 0 and now() == clean and not os.path.exists(dest) and sorted(os.listdir(srv)) == ["control.pin", "favorites.json"], (d, os.listdir(srv))
+rc, d = run("--headless", "--uninstall", "--source", src_dir, "--json"); assert rc == 0 and d["action"] == "noop", d
+rc, d = run("--headless", "--uninstall", "--purge", "--source", src_dir, "--json"); assert rc == 0 and not os.path.exists(srv), d
+# A-ICBM does not load with it: out again, and the rest is installed
+loads = os.path.join(tmp, "loads"); write("#!/bin/bash\n! grep -q ^COMPANION_LINK " + op_dir + "/bluepilot/aicbm/aicbm_daemon.py\n", loads); os.chmod(loads, 0o755)
+rc, d = run(*go, "--aicbm-hook", extra_env=dict(BP_AICBM_LOADS=loads)); assert rc == 0 and d["aicbm_hook"] == "fits" and now() == clean and os.path.exists(dest), d
+# another A-ICBM: the hook does not fit, the rest is installed
+clean = fresh(); write("something else\n", op_dir, "bluepilot/aicbm/aicbm_daemon.py"); had = now()
+rc, d = run(*go, "--aicbm-hook"); assert rc == 0 and d["aicbm_hook"] == "unfit" and now() == had and os.path.exists(os.path.join(srv, "companion_server.py")), d
+# the server as it was started before: taken over with its PIN, other lines stay
+clean = fresh()
+write("#!/bin/bash\nkeep me\ntimeout 5 bash /data/companion/companion_autostart.sh || true\nexec x\n", data, "continue.sh"); os.chmod(os.path.join(data, "continue.sh"), 0o755)
+write("4321\n", data, "hs2_icbm_dash.pin"); write("--live-state /a\n--control /b\n", data, "aicbm.extra_flags"); write("x", srv, "companion_autostart.sh"); write("[1]", srv, "favorites.json")
+rc, d = run(*go)
+assert rc == 0 and read(data, "continue.sh") == "#!/bin/bash\nkeep me\nexec x\n" and os.access(os.path.join(data, "continue.sh"), os.X_OK), d
+assert read(srv, "control.pin") == "4321\n" and os.listdir(data) == ["continue.sh"] and read(srv, "favorites.json") == "[1]" and not os.path.exists(os.path.join(srv, "companion_autostart.sh"))
+assert not any("4321" in c for c in d["changes"])
 PY'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

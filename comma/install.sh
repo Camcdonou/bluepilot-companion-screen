@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# BluePilot Companion Screen — Optional Tier 2 Comma Add-on Installer
+# BluePilot Companion Screen — everything it needs on the comma, with one script
 #
-# Installs the Bluetooth RFCOMM bridge completely outside /data/openpilot
-# (under /data/companion-bt) so it survives BluePilot updates and never
-# dirties your openpilot git tree.
+#   /data/companion-bt   the Bluetooth link to the screen, as a service
+#   /data/companion      our own server (A-ICBM, the truck's gauges, map, settings), as a service
+#   A-ICBM hook          a few lines in two of BluePilot's own files, so that A-ICBM and the server know each other.
+#                        Asks first; without a terminal only with --aicbm-hook. A BluePilot update takes it out:
+#                        run this again then.
+# Everything but the hook is outside /data/openpilot and survives BluePilot updates.
 #
 # Human (interactive wizard):
 #   curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash
@@ -21,13 +24,19 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.1"
+INSTALLER_VERSION="0.7.0"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
 BP_BT_STATE_DIR="${BP_BT_STATE_DIR:-/data/bluepilot-bluetooth}"
 SYSTEMD_DIR="${BP_SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE="bp-companion-rfcomm.service"
+SERVER_DEST="${BP_SERVER_DEST:-/data/companion}"
+SERVER_SERVICE="bp-companion-server.service"
+SERVER_FILES="companion_server.py companion_map.py offline.capnp offline.capnp.LICENSE aicbm_link.py auto_eco.py"
+SERVER_KEPT="control.pin favorites.json auto_eco.on"   # the driver's own; only --purge removes them
+DATA_DIR="${BP_DATA:-/data}"
+AICBM_DAEMON="bluepilot/aicbm/aicbm_daemon.py"
 REPO_REF="dev"
 SOURCE_DIR=""
 CHANNEL=128
@@ -40,6 +49,8 @@ DRY_RUN=0
 FORCE=0
 JSON_OUT=0
 NO_COLOR=0
+ADD_HOOK=0
+PURGE=0
 REMOUNTED_RO=0
 
 usage() {
@@ -51,8 +62,11 @@ Usage:
 
 Actions (default: interactive wizard on TTY, or --install with --headless):
   --check, --status       Check installed version & compatibility (read-only)
-  --install               Install or upgrade the RFCOMM bridge add-on
-  --uninstall, --remove   Stop service and remove the add-on cleanly
+  --install               Install or upgrade everything the screen needs
+  --uninstall, --remove   Stop and remove all of it, and take the A-ICBM hook out.
+                          Keeps your control PIN, favorites and Eco switch
+  --purge                 With --uninstall: remove those too
+  --aicbm-hook            With --install: also add the A-ICBM hook without asking
 
 Headless & AI-agent options:
   --headless              Non-interactive mode (no prompts, no color; implies --yes for explicit actions)
@@ -64,7 +78,7 @@ Headless & AI-agent options:
 
 Configuration options:
   --ref <branch|tag>      GitHub ref to fetch from when run standalone (default: dev)
-  --source <dir>          Use local directory containing bp_rfcomm_bridge.py
+  --source <dir>          Use local copy of the comma/ folder
   --psm <128-255>         BLE L2CAP CoC PSM (default: 128 / 0x0080)
   --upstream <url>        Local companion HTTP URL (default: http://127.0.0.1:8099)
   --version               Print installer version and exit
@@ -100,6 +114,8 @@ while [ $# -gt 0 ]; do
     -y|--yes) AUTO_YES=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
+    --aicbm-hook) ADD_HOOK=1 ;;
+    --purge) PURGE=1 ;;
     --json) JSON_OUT=1; NO_COLOR=1 ;;
     --no-color) NO_COLOR=1 ;;
     --ref)
@@ -175,30 +191,37 @@ SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
-REPO_RAW="${BP_COMPANION_RAW:-https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/$REPO_REF}"
-CANDIDATE="$TMPDIR_WORK/bp_rfcomm_bridge.py"
+REPO_RAW="${BP_COMPANION_RAW:-}"
+PKG="$TMPDIR_WORK/pkg"
+CANDIDATE="$PKG/bp_rfcomm_bridge.py"
 CANDIDATE_ORIGIN=""
 
 fetch_candidate() {
+  local from="" f sha
+  mkdir -p "$PKG/server"
   if [ -n "$SOURCE_DIR" ]; then
-    if [ ! -f "$SOURCE_DIR/bp_rfcomm_bridge.py" ]; then
-      return 1
-    fi
-    cp "$SOURCE_DIR/bp_rfcomm_bridge.py" "$CANDIDATE"
-    CANDIDATE_ORIGIN="$SOURCE_DIR/bp_rfcomm_bridge.py"
+    from="$SOURCE_DIR"
+  elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bp_rfcomm_bridge.py" ]; then
+    from="$SCRIPT_DIR"
+  fi
+  if [ -n "$from" ]; then
+    for f in bp_rfcomm_bridge.py server/aicbm_link.patch $(printf 'server/%s ' $SERVER_FILES); do
+      cp "$from/$f" "$PKG/$f" 2>/dev/null || return 1
+    done
+    CANDIDATE_ORIGIN="$from"
     return 0
   fi
-  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bp_rfcomm_bridge.py" ]; then
-    cp "$SCRIPT_DIR/bp_rfcomm_bridge.py" "$CANDIDATE"
-    CANDIDATE_ORIGIN="$SCRIPT_DIR/bp_rfcomm_bridge.py"
-    return 0
+  command -v curl >/dev/null 2>&1 || return 1
+  if [ -z "$REPO_RAW" ]; then
+    # One commit for all files: GitHub hands out a branch's files up to some minutes old, each at its own age.
+    sha=$(curl -fsSL -m 10 -H "Accept: application/vnd.github.sha" "https://api.github.com/repos/Camcdonou/bluepilot-companion-screen/commits/$REPO_REF" 2>/dev/null || true)
+    printf '%s' "$sha" | grep -qE '^[0-9a-f]{40}$' || sha="$REPO_REF"
+    REPO_RAW="https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/$sha"
   fi
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$REPO_RAW/comma/bp_rfcomm_bridge.py" -o "$CANDIDATE" || return 1
-    CANDIDATE_ORIGIN="$REPO_RAW/comma/bp_rfcomm_bridge.py"
-    return 0
-  fi
-  return 1
+  for f in bp_rfcomm_bridge.py server/aicbm_link.patch $(printf 'server/%s ' $SERVER_FILES); do
+    curl -fsSL -m 30 "$REPO_RAW/comma/$f" -o "$PKG/$f" || return 1
+  done
+  CANDIDATE_ORIGIN="$REPO_RAW/comma"
 }
 
 # Run comprehensive environment, installed-version, and candidate compatibility inspection in Python.
@@ -372,13 +395,15 @@ cand_ver = ""
 cand_sha = ""
 if need_cand:
     if not have_cand or not os.path.isfile(cand_path):
-        errors.append("Failed to locate or download bp_rfcomm_bridge.py.")
+        errors.append("Failed to locate or download the add-on's files.")
     else:
         cand_sha = hashlib.sha256(open(cand_path, "rb").read()).hexdigest()
-        try:
-            py_compile.compile(cand_path, doraise=True)
-        except py_compile.PyCompileError as exc:
-            errors.append(f"Candidate bp_rfcomm_bridge.py failed syntax check: {exc}")
+        server = os.path.join(os.path.dirname(cand_path), "server")
+        for path in [cand_path] + [os.path.join(server, f) for f in sorted(os.listdir(server)) if f.endswith(".py")]:
+            try:
+                py_compile.compile(path, cfile=os.path.join(os.path.dirname(out_path), "checked.pyc"), doraise=True)
+            except py_compile.PyCompileError as exc:
+                errors.append(f"Candidate {os.path.basename(path)} failed syntax check: {exc}")
         try:
             cand_ver = subprocess.check_output(
                 [sys.executable, cand_path, "--version"],
@@ -483,7 +508,7 @@ else: print(cur)' "$INSPECT_JSON" "$1"
 
 emit_json_result() {
   local ok_flag="$1" final_action="$2" code="$3"
-  "$PYTHON" - "$INSPECT_JSON" "$CHANGES_FILE" "$ok_flag" "$final_action" "$code" "$INSTALLER_VERSION" "$DRY_RUN" <<'PY'
+  "$PYTHON" - "$INSPECT_JSON" "$CHANGES_FILE" "$ok_flag" "$final_action" "$code" "$INSTALLER_VERSION" "$DRY_RUN" "$(hook_state)" "$(server_state)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 changes = [line.rstrip("\n") for line in open(sys.argv[2]) if line.strip()]
@@ -499,6 +524,8 @@ out = {
     "host": d["host"],
     "bluepilot": d["bluepilot"],
     "addon": d["addon"],
+    "server": sys.argv[9],
+    "aicbm_hook": sys.argv[8],
     "changes": changes,
 }
 print(json.dumps(out, indent=2))
@@ -517,7 +544,7 @@ print_summary() {
 
   say ""
   say "${C_BOLD}BluePilot Companion Screen — Comma Add-on (v${INSTALLER_VERSION})${C_RESET}"
-  say "${C_DIM}Installs outside /data/openpilot (under ${DEST}); never modifies openpilot.${C_RESET}"
+  say "${C_DIM}Installs to ${DEST} and ${SERVER_DEST}; the A-ICBM hook in openpilot asks first.${C_RESET}"
   say ""
   printf '  %-18s %s (%s)%s, Python %s\n' "System:" "$os_n" "$arch_n" "${agnos:+, AGNOS $agnos}" "$py_v"
   if [ "$bp_inst" = "1" ]; then
@@ -538,6 +565,8 @@ print_summary() {
   else
     printf '  %-18s Not installed\n' "Installed add-on:"
   fi
+  printf '  %-18s %s\n' "Our server:" "$(server_state)"
+  printf '  %-18s %s\n' "A-ICBM hook:" "$(hook_says)"
   if [ -n "$cand_ver" ]; then
     printf '  %-18s v%s (%s)\n' "Package version:" "$cand_ver" "$rel"
   fi
@@ -581,73 +610,272 @@ remount_root_rw_if_needed() {
   fi
 }
 
-service_runs() {
-  [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE"
+has_systemctl() { [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; }
+service_runs() { has_systemctl && systemctl is-active --quiet "$1"; }
+wants_link() { printf '%s' "$SYSTEMD_DIR/multi-user.target.wants/$1"; }
+
+server_state() {
+  if [ ! -f "$SERVER_DEST/companion_server.py" ]; then echo "not installed"
+  elif service_runs "$SERVER_SERVICE"; then echo "running"
+  elif [ -f "$SYSTEMD_DIR/$SERVER_SERVICE" ]; then echo "stopped"
+  else echo "there, but not managed by this script yet"
+  fi
+}
+
+# --- The A-ICBM hook: aicbm_link.patch in BluePilot's own files ---
+
+# none: no A-ICBM this can hook into. in: it is there. fits: it can go in. unfit: this A-ICBM is another version.
+hook_state() {
+  if [ ! -f "$OPENPILOT_DIR/bluepilot/aicbm/scheduler.py" ]; then echo none
+  elif grep -q "^COMPANION_LINK" "$OPENPILOT_DIR/$AICBM_DAEMON"; then echo in
+  elif [ ! -f "$PKG/server/aicbm_link.patch" ]; then echo out
+  elif (cd "$OPENPILOT_DIR" && git apply --check "$PKG/server/aicbm_link.patch") 2>/dev/null; then echo fits
+  else echo unfit
+  fi
+}
+hook_says() {
+  case "$(hook_state)" in
+    in) echo "in" ;;
+    none) echo "this BluePilot has no A-ICBM (8.0 layout)" ;;
+    unfit) echo "doesn't fit this A-ICBM version; the rest works without it" ;;
+    *) echo "not in yet" ;;
+  esac
+}
+
+aicbm_loads() {
+  if [ -n "${BP_AICBM_LOADS:-}" ]; then "$BP_AICBM_LOADS"; return; fi
+  (cd "$OPENPILOT_DIR" && PYTHONPATH="$OPENPILOT_DIR:$OPENPILOT_DIR/openpilot" PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -c "import bluepilot.aicbm.aicbm_daemon, bluepilot.aicbm.availability") >/dev/null 2>&1
+}
+
+hook_in() {
+  if ! aicbm_loads; then
+    warn_msg "A-ICBM can't be loaded yet, so the hook is left out. A fresh BluePilot first has to finish building: run this again then."
+    add_change "A-ICBM hook left out: A-ICBM does not load yet"
+    return 1
+  fi
+  (cd "$OPENPILOT_DIR" && git apply "$PKG/server/aicbm_link.patch") || return 1
+  if ! aicbm_loads; then
+    (cd "$OPENPILOT_DIR" && git apply -R "$PKG/server/aicbm_link.patch")
+    warn_msg "A-ICBM does not load with the hook. It is out again, and A-ICBM is as it was."
+    add_change "A-ICBM hook taken out again: A-ICBM does not load with it"
+    return 1
+  fi
+  add_change "Added the A-ICBM hook to $OPENPILOT_DIR/bluepilot/aicbm"
+}
+
+hook_out() {
+  [ "$(hook_state)" = in ] || return 0
+  if [ -f "$PKG/server/aicbm_link.patch" ] && (cd "$OPENPILOT_DIR" && git apply -R "$PKG/server/aicbm_link.patch") 2>/dev/null; then
+    add_change "Took the A-ICBM hook out of $OPENPILOT_DIR/bluepilot/aicbm"
+  else
+    warn_msg "The A-ICBM hook could not be taken out cleanly. It does nothing once our files are gone, and the next BluePilot update removes it."
+    add_change "A-ICBM hook left in; it does nothing without $SERVER_DEST/aicbm_link.py"
+  fi
+}
+
+# A-ICBM that already runs starts again with the new files; BluePilot itself restarts it.
+aicbm_again() {
+  has_systemctl || return 0
+  local pid
+  pid=$(pgrep -f "^bluepilot\.aicbm\.aicbm_daemon" | head -1 || true)
+  [ -z "$pid" ] || kill -INT "$pid" 2>/dev/null || true
+}
+
+refuse_while_driving() {
+  if [ "$(cat "$PARAMS_DIR/IsOffroad" 2>/dev/null || true)" = 0 ]; then
+    [ "$JSON_OUT" -eq 1 ] && { add_change "The truck is on; nothing was changed"; emit_json_result 0 "$1" 1; }
+    err_msg "The truck is on. Turn it off and try again; nothing was changed."
+    exit 1
+  fi
+}
+
+# --- Our server ---
+
+# The screen's buttons need a PIN. One from before is kept, also from where it was kept before this script.
+make_pin() {
+  local pin="$SERVER_DEST/control.pin" old typed=""
+  [ -s "$pin" ] && return 0
+  for old in "$DATA_DIR/hs2_icbm_dash.pin" "$DATA_DIR/acbm_dash.pin"; do
+    if [ -s "$old" ]; then
+      (umask 077 && cat "$old" > "$pin") && rm -f "$old"
+      add_change "Kept your control PIN ($pin)"
+      return 0
+    fi
+  done
+  while [ "$AUTO_YES" -eq 0 ]; do
+    typed=$(prompt_line "Choose a PIN for the screen's buttons, 4 to 8 digits (Enter picks one for you): ")
+    [ -z "$typed" ] && break
+    printf '%s' "$typed" | grep -qE '^[0-9]{4,8}$' && break
+    warn_msg "Only digits, 4 to 8 of them."
+  done
+  [ -n "$typed" ] || typed=$("$PYTHON" -c 'import secrets; print(f"{secrets.randbelow(10000):04d}")')
+  (umask 077 && printf '%s\n' "$typed" > "$pin")
+  NEW_PIN="$typed"
+  add_change "New control PIN: $typed"
+}
+
+# Before this script had the server, it was started from continue.sh in tmux.
+retire_old_start() {
+  local hook="$DATA_DIR/continue.sh" flags="$DATA_DIR/aicbm.extra_flags" f
+  if [ -f "$hook" ] && grep -q companion_autostart.sh "$hook"; then
+    grep -v companion_autostart.sh "$hook" > "$hook.new" || true
+    chmod --reference="$hook" "$hook.new" 2>/dev/null || chmod 755 "$hook.new"
+    mv "$hook.new" "$hook"
+    add_change "Took the old start of our server out of $hook"
+  fi
+  if [ -f "$SERVER_DEST/companion_autostart.sh" ]; then
+    command -v tmux >/dev/null 2>&1 && tmux kill-session -t =companion 2>/dev/null || true
+    rm -f "$SERVER_DEST/companion_autostart.sh" "$SERVER_DEST/server.log"
+    add_change "Removed the old $SERVER_DEST/companion_autostart.sh"
+  fi
+  if [ -f "$flags" ] && [ -f "$OPENPILOT_DIR/bluepilot/aicbm/scheduler.py" ]; then  # only A-ICBM before 8.0 read it
+    sed -E -e 's/--(live-state|control)([[:space:]]+|=)[^[:space:]]+//g' -e '/^[[:space:]]*$/d' "$flags" > "$flags.new"
+    if [ -s "$flags.new" ]; then mv "$flags.new" "$flags"; else rm -f "$flags" "$flags.new"; fi
+  fi
+}
+
+bridge_unit() {
+  cat <<EOF
+[Unit]
+Description=BluePilot Companion Screen Bluetooth RFCOMM Bridge
+After=bluetooth.service btattach.service network.target
+
+[Service]
+Type=simple
+User=${BP_SERVICE_USER:-comma}
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=-+$PYTHON $DEST/bp_rfcomm_bridge.py --write-keys
+ExecStart=$PYTHON -u $DEST/bp_rfcomm_bridge.py --psm $CHANNEL --upstream $UPSTREAM
+Restart=always
+RestartSec=3
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+server_unit() {
+  cat <<EOF
+[Unit]
+Description=BluePilot Companion Screen server (A-ICBM, gauges, map, settings)
+
+[Service]
+Type=simple
+User=${BP_SERVICE_USER:-comma}
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$PYTHON -u $SERVER_DEST/companion_server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# Everything there, the same, and running
+nothing_to_do() {
+  local f
+  [ "$(jget addon.version_relation)" = up_to_date ] || return 1
+  cmp -s "$CANDIDATE" "$DEST/bp_rfcomm_bridge.py" || return 1
+  for f in $SERVER_FILES; do cmp -s "$PKG/server/$f" "$SERVER_DEST/$f" || return 1; done
+  [ -s "$SERVER_DEST/control.pin" ] || return 1
+  if has_systemctl || [ -n "${BP_SYSTEMD_DIR:-}" ]; then
+    [ "$(cat "$SYSTEMD_DIR/$SERVICE" 2>/dev/null)" = "$(bridge_unit)" ] || return 1
+    [ "$(cat "$SYSTEMD_DIR/$SERVER_SERVICE" 2>/dev/null)" = "$(server_unit)" ] || return 1
+  fi
+  ! has_systemctl || { service_runs "$SERVICE" && service_runs "$SERVER_SERVICE"; }
 }
 
 do_uninstall() {
-  local inst link
-  inst=$(jget addon.installed)
-  link="$SYSTEMD_DIR/multi-user.target.wants/$SERVICE"
-  if [ "$inst" != "1" ] && [ ! -f "$SYSTEMD_DIR/$SERVICE" ] && [ ! -L "$link" ] && [ ! -d "$DEST" ] && ! service_runs; then
+  local one f left=0
+  for one in "$SERVICE" "$SERVER_SERVICE"; do
+    if [ -f "$SYSTEMD_DIR/$one" ] || [ -L "$(wants_link "$one")" ] || service_runs "$one"; then left=1; fi
+  done
+  for f in $SERVER_FILES; do [ ! -e "$SERVER_DEST/$f" ] || left=1; done
+  if [ "$PURGE" -eq 1 ]; then for f in $SERVER_KEPT; do [ ! -e "$SERVER_DEST/$f" ] || left=1; done; fi
+  if [ "$left" -eq 0 ] && [ ! -d "$DEST" ] && [ "$(hook_state)" != in ]; then
     add_change "Nothing to remove (add-on not installed)"
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "noop" 0
     else
-      ok_msg "BluePilot Companion RFCOMM add-on is not installed. Nothing to remove."
+      ok_msg "Not installed. Nothing to remove."
     fi
     return 0
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    add_change "Would disable and stop $SERVICE"
-    add_change "Would remove $SYSTEMD_DIR/$SERVICE"
-    add_change "Would remove $DEST"
+    add_change "Would stop and remove $SERVICE and $SERVER_SERVICE"
+    add_change "Would remove $DEST and our files in $SERVER_DEST"
+    [ "$(hook_state)" != in ] || add_change "Would take the A-ICBM hook out"
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "dry_run" 0
     else
-      info "[dry-run] Would stop and disable $SERVICE, remove $SYSTEMD_DIR/$SERVICE, and remove $DEST."
-      info "[dry-run] /data/openpilot and native BluePilot 8 BLE are untouched."
+      while IFS= read -r one; do info "[dry-run] $one"; done < "$CHANGES_FILE"
     fi
     return 0
   fi
 
-  if [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
+  refuse_while_driving uninstall
+  if has_systemctl; then
     # First of all: on the comma / is read-only, and there "disable --now" fails before it stops anything.
     remount_root_rw_if_needed
-    sudo systemctl stop "$SERVICE" 2>/dev/null || true
-    if service_runs; then
-      add_change "$SERVICE does not stop; nothing was removed"
-      [ "$JSON_OUT" -eq 1 ] && emit_json_result 0 "uninstall" 1
-      err_msg "$SERVICE does not stop. Nothing was removed."
-      exit 1
-    fi
-    sudo systemctl disable "$SERVICE" >/dev/null 2>&1 || true
-    sudo rm -f "$SYSTEMD_DIR/$SERVICE" "$link"
-    add_change "Stopped and removed $SERVICE"
+    for one in "$SERVICE" "$SERVER_SERVICE"; do
+      sudo systemctl stop "$one" 2>/dev/null || true
+      if service_runs "$one"; then
+        add_change "$one does not stop; nothing was removed"
+        [ "$JSON_OUT" -eq 1 ] && emit_json_result 0 "uninstall" 1
+        err_msg "$one does not stop. Nothing was removed."
+        exit 1
+      fi
+    done
+    for one in "$SERVICE" "$SERVER_SERVICE"; do
+      sudo systemctl disable "$one" >/dev/null 2>&1 || true
+      sudo rm -f "$SYSTEMD_DIR/$one" "$(wants_link "$one")"
+    done
+    add_change "Stopped and removed $SERVICE and $SERVER_SERVICE"
     sudo systemctl daemon-reload 2>/dev/null || true
-  elif [ -f "$SYSTEMD_DIR/$SERVICE" ]; then
-    rm -f "$SYSTEMD_DIR/$SERVICE"
-    add_change "Removed $SYSTEMD_DIR/$SERVICE"
+  else
+    for one in "$SERVICE" "$SERVER_SERVICE"; do rm -f "$SYSTEMD_DIR/$one" "$(wants_link "$one")"; done
   fi
 
+  retire_old_start
+  hook_out
   if [ -d "$DEST" ]; then
     rm -rf "$DEST"
     add_change "Removed $DEST"
   fi
+  if [ -d "$SERVER_DEST" ]; then
+    for f in $SERVER_FILES; do rm -f "$SERVER_DEST/$f"; done
+    [ "$PURGE" -eq 0 ] || for f in $SERVER_KEPT; do rm -f "$SERVER_DEST/$f"; done
+    rm -rf "$SERVER_DEST/__pycache__"
+    rmdir "$SERVER_DEST" 2>/dev/null || true
+    add_change "Removed our files from $SERVER_DEST"
+  fi
+  aicbm_again
 
   # Refresh state for JSON
   run_inspect 0
   if [ "$JSON_OUT" -eq 1 ]; then
     emit_json_result 1 "uninstall" 0
   else
-    ok_msg "Removed BluePilot Companion RFCOMM add-on."
-    info "/data/openpilot and native BluePilot 8 BLE are unaffected."
+    ok_msg "Removed the screen's Bluetooth link and our server."
+    while IFS= read -r one; do info "$one"; done < "$CHANGES_FILE"
+    if [ -d "$SERVER_DEST" ]; then info "Kept in $SERVER_DEST: $(ls -A "$SERVER_DEST" | tr '\n' ' ')"; fi
+    info "The pairing and BluePilot's own Bluetooth are unaffected."
   fi
 }
 
+hook_note() {
+  case "$(hook_state)" in
+    fits|out) warn_msg "The A-ICBM hook isn't in, so the screen doesn't show A-ICBM. To add it, run this again with --aicbm-hook." ;;
+    unfit) warn_msg "The A-ICBM hook doesn't fit this version of A-ICBM, so the screen doesn't show A-ICBM. Everything else works." ;;
+  esac
+}
+
 do_install() {
-  local compat rel cand_ver inst_ver final_action
+  local compat rel cand_ver inst_ver final_action hook want_hook=0 ans f one
+  NEW_PIN=""
   compat=$(jget compatible)
   rel=$(jget addon.version_relation)
   cand_ver=$(jget addon.candidate_version)
@@ -662,12 +890,30 @@ do_install() {
     exit 3
   fi
 
-  if [ "$rel" = "up_to_date" ] && [ "$FORCE" -eq 0 ]; then
+  hook=$(hook_state)
+  if [ "$hook" = fits ] && [ "$DRY_RUN" -eq 0 ]; then
+    if [ "$ADD_HOOK" -eq 1 ]; then
+      want_hook=1
+    elif [ "$AUTO_YES" -eq 0 ]; then
+      say ""
+      say "A-ICBM can't be seen or set from the screen without our hook: a few lines in two of BluePilot's own"
+      say "files. They do nothing once this is uninstalled, and a BluePilot update takes them out."
+      ans=$(prompt_line "Add the A-ICBM hook? [Y/n] ")
+      case "$ans" in n|N|no|NO) ;; *) want_hook=1 ;; esac
+    fi
+  fi
+  if [ "$want_hook" -eq 1 ] && [ "$(cat "$PARAMS_DIR/IsOffroad" 2>/dev/null || true)" != 1 ]; then
+    want_hook=0
+    warn_msg "The hook only goes in while the truck is known to be off. Run this again then."
+  fi
+
+  if [ "$FORCE" -eq 0 ] && [ "$want_hook" -eq 0 ] && nothing_to_do; then
     add_change "Already at v$inst_ver (pass --force to reinstall)"
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "noop" 0
     else
       ok_msg "Already up to date (v$inst_ver). Pass --force to reinstall."
+      hook_note
     fi
     return 0
   fi
@@ -678,24 +924,33 @@ do_install() {
 
   if [ "$DRY_RUN" -eq 1 ]; then
     add_change "Would write $DEST/bp_rfcomm_bridge.py (v$cand_ver)"
-    add_change "Would write $DEST/VERSION ($cand_ver)"
+    add_change "Would write our server to $SERVER_DEST"
+    [ "$hook" != fits ] || add_change "Would offer the A-ICBM hook (two files in $OPENPILOT_DIR/bluepilot/aicbm)"
     if [ "$(jget bluepilot.native_ble)" = "1" ]; then
       [ -f "$BP_BT_STATE_DIR/enabled" ] || add_change "Would enable BluePilot Bluetooth ($BP_BT_STATE_DIR/enabled)"
       [ "$(cat "$BP_BT_STATE_DIR/live-preview" 2>/dev/null || true)" = "1" ] || add_change "Would enable BluePilot Live view ($BP_BT_STATE_DIR/live-preview)"
     elif [ -d "$PARAMS_DIR" ] && [ "$(cat "$PARAMS_DIR/BluetoothEnabled" 2>/dev/null || true)" != "1" ]; then
       add_change "Would set $PARAMS_DIR/BluetoothEnabled=1"
     fi
-    add_change "Would install and enable $SYSTEMD_DIR/$SERVICE (RFCOMM ch $CHANNEL)"
+    add_change "Would install and start $SERVICE and $SERVER_SERVICE"
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "dry_run" 0
     else
-      info "[dry-run] Would $final_action v$cand_ver to $DEST and configure $SERVICE (ch $CHANNEL)."
-      info "[dry-run] /data/openpilot will not be modified."
+      while IFS= read -r one; do info "[dry-run] $one"; done < "$CHANGES_FILE"
     fi
     return 0
   fi
 
-  mkdir -p "$DEST"
+  refuse_while_driving install
+  mkdir -p "$DEST" "$SERVER_DEST"
+  for f in $SERVER_FILES; do
+    cp "$PKG/server/$f" "$SERVER_DEST/$f.new"
+    mv "$SERVER_DEST/$f.new" "$SERVER_DEST/$f"
+  done
+  add_change "Installed our server in $SERVER_DEST"
+  make_pin
+  retire_old_start
+  [ "$want_hook" -eq 0 ] || hook_in || true
   cp "$CANDIDATE" "$DEST/bp_rfcomm_bridge.py.new"
   chmod +x "$DEST/bp_rfcomm_bridge.py.new"
   mv "$DEST/bp_rfcomm_bridge.py.new" "$DEST/bp_rfcomm_bridge.py"
@@ -721,61 +976,54 @@ do_install() {
     add_change "Enabled $PARAMS_DIR/BluetoothEnabled=1"
   fi
 
-  local unit_content
-  unit_content="[Unit]
-Description=BluePilot Companion Screen Bluetooth RFCOMM Bridge
-After=bluetooth.service btattach.service network.target
-
-[Service]
-Type=simple
-User=${BP_SERVICE_USER:-comma}
-Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStartPre=-+$PYTHON $DEST/bp_rfcomm_bridge.py --write-keys
-ExecStart=$PYTHON -u $DEST/bp_rfcomm_bridge.py --psm $CHANNEL --upstream $UPSTREAM
-Restart=always
-RestartSec=3
-MemoryMax=160M
-
-[Install]
-WantedBy=multi-user.target
-"
-
-  if [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  if has_systemctl && sudo -n true 2>/dev/null; then
     remount_root_rw_if_needed
-    printf '%s' "$unit_content" | sudo tee "$SYSTEMD_DIR/$SERVICE" >/dev/null
+    bridge_unit | sudo tee "$SYSTEMD_DIR/$SERVICE" >/dev/null
+    server_unit | sudo tee "$SYSTEMD_DIR/$SERVER_SERVICE" >/dev/null
     sudo systemctl daemon-reload
-    sudo systemctl enable "$SERVICE" >/dev/null 2>&1 || true
-    sudo systemctl restart "$SERVICE"
-    add_change "Installed and started systemd unit $SERVICE"
+    for one in "$SERVER_SERVICE" "$SERVICE"; do
+      sudo systemctl enable "$one" >/dev/null 2>&1 || true
+      sudo systemctl restart "$one"
+    done
+    add_change "Installed and started $SERVICE and $SERVER_SERVICE"
+    aicbm_again
   elif [ -n "${BP_SYSTEMD_DIR:-}" ]; then
     mkdir -p "$SYSTEMD_DIR"
-    printf '%s' "$unit_content" > "$SYSTEMD_DIR/$SERVICE"
-    add_change "Wrote systemd unit $SYSTEMD_DIR/$SERVICE (systemctl skipped)"
+    bridge_unit > "$SYSTEMD_DIR/$SERVICE"
+    server_unit > "$SYSTEMD_DIR/$SERVER_SERVICE"
+    add_change "Wrote the two units to $SYSTEMD_DIR (systemctl skipped)"
   else
-    add_change "Installed binary only (systemd/sudo unavailable; run: $PYTHON $DEST/bp_rfcomm_bridge.py --channel $CHANNEL)"
+    add_change "Installed the files only: no systemd or sudo here"
   fi
 
   run_inspect 1
   if [ "$JSON_OUT" -eq 1 ]; then
     emit_json_result 1 "$final_action" 0
   else
-    ok_msg "Installed BluePilot Companion RFCOMM add-on v$cand_ver ($final_action)."
-    if [ "$(jget addon.service_active)" = "1" ]; then
-      ok_msg "Service $SERVICE is active."
-    fi
+    ok_msg "Installed v$cand_ver ($final_action)."
+    while IFS= read -r one; do info "$one"; done < "$CHANGES_FILE"
+    for one in "$SERVICE" "$SERVER_SERVICE"; do
+      ! has_systemctl || service_runs "$one" || err_msg "$one is not running: sudo journalctl -u $one"
+    done
+    hook_note
     say ""
-    say "Next: Pair your Pi screen via BluePilot Settings > Companion > Pair (6-digit code)."
-    say "The Pi automatically upgrades to RFCOMM ch $CHANNEL for map, controls, and full gauges."
+    if [ -n "$NEW_PIN" ]; then say "${C_BOLD}Control PIN: $NEW_PIN${C_RESET}   Type it on the screen once: menu, Setup, Control PIN."; fi
+    if ! ls "$BP_BT_STATE_DIR"/bond-*.json >/dev/null 2>&1; then
+      say "Next: pair the screen. On the comma: BluePilot Settings > Companion > Pair, then type the 6 digits on the screen."
+    fi
+    if [ "$want_hook" -eq 1 ] && [ "$(hook_state)" = in ]; then say "Next: restart the comma once, so that BluePilot picks up the hook."; fi
+    [ -d "$DATA_DIR/media/0/osm/offline" ] || say "For road names and streets, download a map in the comma's own settings (OSM)."
   fi
 }
 
 # ===== Main flow =====
 if [ "$ACTION" = "uninstall" ]; then
   run_inspect 0
+  fetch_candidate || true  # the patch, to take the hook out with
   [ "$JSON_OUT" -eq 0 ] && print_summary
   if [ "$AUTO_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     say ""
-    ans=$(prompt_line "Uninstall BluePilot Companion RFCOMM add-on from $DEST? [y/N] ")
+    ans=$(prompt_line "Remove everything of the screen from this comma? [y/N] ")
     case "$ans" in
       y|Y|yes|YES) ;;
       *) say "Cancelled."; exit 0 ;;
@@ -803,7 +1051,7 @@ if [ "$ACTION" = "install" ]; then
   [ "$JSON_OUT" -eq 0 ] && print_summary
   if [ "$AUTO_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$(jget compatible)" = "1" ]; then
     say ""
-    ans=$(prompt_line "Proceed with installation to $DEST? [Y/n] ")
+    ans=$(prompt_line "Install to $DEST and $SERVER_DEST? [Y/n] ")
     case "$ans" in
       n|N|no|NO) say "Cancelled."; exit 0 ;;
     esac
@@ -854,7 +1102,7 @@ case "$choice" in
     do_install ;;
   2)
     if [ "$inst" = "1" ]; then
-      ans=$(prompt_line "Confirm uninstall from $DEST? [y/N] ")
+      ans=$(prompt_line "Remove everything of the screen from this comma? [y/N] ")
       case "$ans" in
         y|Y|yes|YES) do_uninstall ;;
         *) say "Cancelled." ;;
