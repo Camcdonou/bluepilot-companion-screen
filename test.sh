@@ -234,15 +234,15 @@ installer, src_dir, tmp = sys.argv[1:]
 dest = os.path.join(tmp, "companion-bt")
 op_dir = os.path.join(tmp, "openpilot")
 params = os.path.join(tmp, "params")
+bp_bt = os.path.join(tmp, "bp-bt")
 sd_dir = os.path.join(tmp, "systemd")
 os.makedirs(os.path.join(op_dir, "common"), exist_ok=True)
 os.makedirs(os.path.join(op_dir, "bluepilot", "system", "bluetooth"), exist_ok=True)
 os.makedirs(params, exist_ok=True)
 open(os.path.join(op_dir, "common", "version.h"), "w").write("#define COMMA_VERSION \"0.9.8-bp8\"\n")
-open(os.path.join(params, "BluetoothEnabled"), "w").write("0")
 
 env = dict(os.environ, BP_DEST=dest, BP_OPENPILOT=op_dir, BP_PARAMS=params,
-           BP_SYSTEMD_DIR=sd_dir, BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
+           BP_BT_STATE_DIR=bp_bt, BP_SYSTEMD_DIR=sd_dir, BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
 
 def run(*args, extra_env=None):
     e = dict(env, **(extra_env or {}))
@@ -259,14 +259,15 @@ assert not os.path.exists(dest)
 # 2. Dry-run install leaves filesystem untouched
 rc, d = run("--headless", "--install", "--dry-run", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["dry_run"] and d["action"] == "dry_run"
-assert not os.path.exists(dest) and open(os.path.join(params, "BluetoothEnabled")).read() == "0"
+assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enabled"))
 
 # 3. Real headless install
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
 assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
-assert open(os.path.join(params, "BluetoothEnabled")).read().strip() == "1"
+assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
+assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
 
 # 4. Idempotent re-run is a clean noop (exit 0)

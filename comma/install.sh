@@ -25,6 +25,7 @@ INSTALLER_VERSION="0.4.0"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
+BP_BT_STATE_DIR="${BP_BT_STATE_DIR:-/data/bluepilot-bluetooth}"
 SYSTEMD_DIR="${BP_SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE="bp-companion-rfcomm.service"
 REPO_REF="dev"
@@ -223,12 +224,12 @@ EOF
     return 0
   fi
 
-  "$PYTHON" - "$INSPECT_JSON" "$DEST" "$OPENPILOT_DIR" "$PARAMS_DIR" "$SYSTEMD_DIR" "$SERVICE" "$CHANNEL" "$UPSTREAM" "$CANDIDATE" "$have_candidate" "$CANDIDATE_ORIGIN" "$need_candidate" <<'PY'
+  "$PYTHON" - "$INSPECT_JSON" "$DEST" "$OPENPILOT_DIR" "$PARAMS_DIR" "$BP_BT_STATE_DIR" "$SYSTEMD_DIR" "$SERVICE" "$CHANNEL" "$UPSTREAM" "$CANDIDATE" "$have_candidate" "$CANDIDATE_ORIGIN" "$need_candidate" <<'PY'
 from __future__ import annotations
 import hashlib, importlib.util, json, os, platform, py_compile, re, socket, subprocess, sys, urllib.request
 
 (
-    out_path, dest, op_dir, params_dir, systemd_dir, service,
+    out_path, dest, op_dir, params_dir, bp_bt_state, systemd_dir, service,
     channel_s, upstream, cand_path, have_cand_s, cand_origin, need_cand_s
 ) = sys.argv[1:]
 
@@ -282,16 +283,17 @@ elif not rfcomm_ok and os.environ.get("BP_ALLOW_NO_BT_SOCKET") != "1":
         warnings.append(f"Could not open test RFCOMM socket right now ({rfcomm_err}).")
 
 bt_adapter = os.path.isdir("/sys/class/bluetooth/hci0")
-bt_param = ""
+bp_bt_enabled = os.path.isfile(os.path.join(bp_bt_state, "enabled"))
+bt_param = "1" if bp_bt_enabled else ""
 bt_param_path = os.path.join(params_dir, "BluetoothEnabled")
-if os.path.isfile(bt_param_path):
+if not bt_param and os.path.isfile(bt_param_path):
     try:
         bt_param = open(bt_param_path).read().strip()
     except OSError:
         pass
 if not bt_adapter:
-    if bt_param == "0" or (os.path.isdir(params_dir) and bt_param != "1"):
-        warnings.append("Bluetooth adapter hci0 is currently off (installer will set BluetoothEnabled=1).")
+    if not bp_bt_enabled and os.path.isdir(op_dir):
+        warnings.append("BluePilot Bluetooth toggle is currently Off (installer will enable it).")
     else:
         warnings.append("No /sys/class/bluetooth/hci0 detected right now; bridge will wait for Bluetooth to come up.")
 
@@ -667,7 +669,10 @@ do_install() {
   if [ "$DRY_RUN" -eq 1 ]; then
     add_change "Would write $DEST/bp_rfcomm_bridge.py (v$cand_ver)"
     add_change "Would write $DEST/VERSION ($cand_ver)"
-    if [ -d "$PARAMS_DIR" ] && [ "$(cat "$PARAMS_DIR/BluetoothEnabled" 2>/dev/null || true)" != "1" ]; then
+    if [ "$(jget bluepilot.native_ble)" = "1" ]; then
+      [ -f "$BP_BT_STATE_DIR/enabled" ] || add_change "Would enable BluePilot Bluetooth ($BP_BT_STATE_DIR/enabled)"
+      [ "$(cat "$BP_BT_STATE_DIR/live-preview" 2>/dev/null || true)" = "1" ] || add_change "Would enable BluePilot Live view ($BP_BT_STATE_DIR/live-preview)"
+    elif [ -d "$PARAMS_DIR" ] && [ "$(cat "$PARAMS_DIR/BluetoothEnabled" 2>/dev/null || true)" != "1" ]; then
       add_change "Would set $PARAMS_DIR/BluetoothEnabled=1"
     fi
     add_change "Would install and enable $SYSTEMD_DIR/$SERVICE (RFCOMM ch $CHANNEL)"
@@ -688,7 +693,20 @@ do_install() {
   mv "$DEST/VERSION.new" "$DEST/VERSION"
   add_change "Installed $DEST/bp_rfcomm_bridge.py (v$cand_ver)"
 
-  if [ -d "$PARAMS_DIR" ] && [ "$(cat "$PARAMS_DIR/BluetoothEnabled" 2>/dev/null || true)" != "1" ]; then
+  # Enable Bluetooth through BluePilot 8's own switch (/data/bluepilot-bluetooth) when present;
+  # BluePilot manages btattach + bluetoothd itself and ignores AGNOS's BluetoothEnabled param.
+  if [ "$(jget bluepilot.native_ble)" = "1" ]; then
+    mkdir -p "$BP_BT_STATE_DIR"
+    if [ ! -f "$BP_BT_STATE_DIR/enabled" ]; then
+      printf '1' > "$BP_BT_STATE_DIR/enabled.tmp" && mv "$BP_BT_STATE_DIR/enabled.tmp" "$BP_BT_STATE_DIR/enabled"
+      rm -f "$BP_BT_STATE_DIR/error"
+      add_change "Enabled BluePilot Bluetooth ($BP_BT_STATE_DIR/enabled)"
+    fi
+    if [ "$(cat "$BP_BT_STATE_DIR/live-preview" 2>/dev/null || true)" != "1" ]; then
+      printf '1' > "$BP_BT_STATE_DIR/live-preview.tmp" && mv "$BP_BT_STATE_DIR/live-preview.tmp" "$BP_BT_STATE_DIR/live-preview"
+      add_change "Enabled BluePilot Live view ($BP_BT_STATE_DIR/live-preview)"
+    fi
+  elif [ -d "$PARAMS_DIR" ] && [ "$(cat "$PARAMS_DIR/BluetoothEnabled" 2>/dev/null || true)" != "1" ]; then
     printf '1' > "$PARAMS_DIR/BluetoothEnabled"
     add_change "Enabled $PARAMS_DIR/BluetoothEnabled=1"
   fi
