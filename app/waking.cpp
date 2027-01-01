@@ -1,51 +1,115 @@
 #include "waking.h"
 
-#include <cctype>
+#include <cmath>
 
-static float smooth(float v, float a, float b) { v = std::clamp((v - a) / (b - a), 0.0f, 1.0f); return v * v * (3 - 2 * v); }
+static float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
+static float smooth(float v, float a, float b) { v = clamp01((v - a) / (b - a)); return v * v * (3 - 2 * v); }
+static float easeOut(float v, float a, float b) { v = 1.0f - clamp01((v - a) / (b - a)); return 1.0f - v * v * v; }
 
-// A tube that catches: on, off, on, and then it stays.
-static float neon(float t) {
-  static const float at[][2] = {{0, 0}, {0.04f, 0.8f}, {0.10f, 0.1f}, {0.17f, 0.9f}, {0.22f, 0.25f}, {0.34f, 1}, {9, 1}};
-  for (int i = 0; i < 6; i++) if (t < at[i + 1][0]) return t < 0 ? 0 : at[i][1] + (at[i + 1][1] - at[i][1]) * (t - at[i][0]) / (at[i + 1][0] - at[i][0]);
-  return 1;
-}
+void drawWaking(Canvas& c, float t, const std::string&) {
+  static const Picture& logo = picture("bp_logo");
+  const int lw = logo.w(), lh = logo.h();
+  const int split = lw * 158 / 880;  // clean gap between the curved road mark and "bluepilot"
+  const int lx = (c.w - lw) / 2, ly = (c.h - lh) / 2;
 
-static bool isTina(const std::string& s) {
-  std::string l;
-  for (char ch : s) l += (char)tolower((unsigned char)ch);
-  return l == "tiny tina";
-}
+  const float bgIn = smooth(t, 0.0f, 0.50f);
+  const float markT = easeOut(t, 0.08f, 0.65f);
+  const float wordT = easeOut(t, 0.38f, 1.12f);
+  const float wordSlide = (1.0f - easeOut(t, 0.38f, 1.05f)) * 22.0f;
+  const float sheenT = clamp01((t - 1.05f) / 0.70f);
+  const float sheenOn = smooth(t, 1.05f, 1.18f) * (1.0f - smooth(t, 1.58f, 1.75f));
+  const float breathe = 0.88f + 0.12f * sinf((t - 1.1f) * 3.0f);
+  const float out = smooth(t, WAKE_LASTS - WAKE_FADES, WAKE_LASTS);
+  const float master = 1.0f - out;
+  const uint32_t bgAlpha = (uint32_t)(master * 256);
 
-void drawWaking(Canvas& c, float t, const std::string& name) {
-  static const Picture &dark = picture("wake_dark"), &lit = picture("wake_lit"), &sign = picture("wake_sign");
-  const float appear = smooth(t, 0, 0.25f), tail = smooth(t, 0.35f, 0.5f), head = smooth(t, 0.75f, 1.05f), out = smooth(t, WAKE_LASTS - WAKE_FADES, WAKE_LASTS);
-  const float tube = neon(t - 1.15f), near_ = 1 - out;
-  const uint32_t show = (uint32_t)(near_ * 256), up = (uint32_t)(appear * 256);
+  // Subtle deep midnight-blue elliptical halo on pure black (matches boot_logo.png)
+  const float halo = bgIn * (0.85f + 0.15f * wordT) * breathe;
+  const float cx = c.w * 0.5f, cy = c.h * 0.5f;
   for (int x = 0; x < c.w; x++) {
     uint32_t* p = c.column(x);
-    // the tail lights light the back of the truck, the headlights everything from the front on
-    const float back = tail * (1 - smooth((float)x, 800, 930)) * smooth((float)x, 560, 660), front = head * smooth((float)x, 700, 1010);
-    const uint32_t k = (uint32_t)(std::max({back, front, head * 0.85f}) * 256);
+    const float dx = (x - cx) / 560.0f;
+    const float dx2 = dx * dx;
+    if (dx2 >= 1.0f) {
+      if (bgAlpha >= 256) std::fill_n(p, c.h, 0u);
+      else for (int y = 0; y < c.h; y++) p[y] = over(p[y], 0, bgAlpha);
+      continue;
+    }
     for (int y = 0; y < c.h; y++) {
-      const size_t i = (size_t)y * dark.w() + x;
-      const uint32_t v = over(0, over(dark.level[0].px[i] & 0xffffff, lit.level[0].px[i] & 0xffffff, k), up);
-      p[y] = over(p[y], v, show);
+      const float dy = (y - cy) / 185.0f;
+      const float r2 = dx2 + dy * dy;
+      uint32_t v = 0;
+      if (r2 < 1.0f) {
+        const float q = (1.0f - r2) * (1.0f - r2) * halo;
+        v = ((uint32_t)(q * 11) << 16) | ((uint32_t)(q * 32) << 8) | (uint32_t)(q * 66);
+      }
+      p[y] = bgAlpha >= 256 ? v : over(p[y], v, bgAlpha);
     }
   }
-  if (tube > 0.01f) {
-    const float a = tube * near_;
-    if (isTina(name)) {
-      const float one[3] = {1, 1, 1};
-      const float w = sign.w() * 1.3f, h = sign.h() * 1.3f;
-      c.glow(330, 150, 300, {40, 190, 90}, 0.16f * a);
-      c.sprite(sign, 330 - w / 2, 150 - h / 2, w, h, one, BLACK, 0, a);
-    } else {
-      const std::string label = name.empty() ? "BluePilot" : name;
-      const float size = std::min(74.0f, 74.0f * 520.0f / std::max(1.0f, Canvas::width(label.c_str(), 74.0f, true)));
-      c.glow(330, 148, 280, TEAL, 0.20f * a);
-      c.text(330, 142, label.c_str(), size, mix(TEAL, WHITE, 0.65f), true, MIDDLE, a);
-      c.text(330, 196, "COMPANION SCREEN", 18, SOFT, false, MIDDLE, a * 0.85f);
+
+  // Soft ambient blue bloom behind the curved road mark as it ignites
+  if (markT > 0.01f) c.glow(lx + split * 0.55f, cy + 4, 210, {36, 148, 255}, 0.22f * markT * breathe * master);
+  if (wordT > 0.01f) c.glow(cx + 70, cy, 340, {42, 130, 235}, 0.11f * wordT * breathe * master);
+
+  const uint32_t* src = logo.level[0].px.data();
+  const float sheenPos = -140.0f + sheenT * (lw + 320.0f);
+
+  // 1) Curved blue road mark: sweeps up-and-right along the curve with a crisp leading-edge highlight
+  if (markT > 0.005f) {
+    const float front = -0.18f + markT * 1.36f;  // normalized diagonal progress 0..1
+    for (int sx = 0; sx < split; sx++) {
+      const int dx = lx + sx;
+      if (dx < 0 || dx >= c.w) continue;
+      uint32_t* col = c.column(dx);
+      const float nx = sx / (float)split;
+      for (int sy = 0; sy < lh; sy++) {
+        const uint32_t sp = src[(size_t)sy * lw + sx];
+        const uint32_t sa = sp >> 24;
+        if (!sa) continue;
+        const int dy = ly + sy;
+        if (dy < 0 || dy >= c.h) continue;
+        const float prog = nx * 0.58f + (1.0f - sy / (float)lh) * 0.42f;
+        const float vis = clamp01((front - prog) / 0.22f);
+        if (vis <= 0.004f) continue;
+        const float edge = vis * (1.0f - vis) * 3.2f * (1.0f - smooth(t, 0.55f, 0.78f));
+        float lift = edge * 0.55f;
+        if (sheenOn > 0.01f) {
+          const float d = fabsf((sx - sy * 0.55f) - sheenPos) / 72.0f;
+          if (d < 1.0f) lift += (1.0f - d * d) * 0.42f * sheenOn;
+        }
+        uint32_t rgb = sp & 0xffffff;
+        if (lift > 0.01f) rgb = plus(rgb, {190, 235, 255}, lift);
+        const uint32_t a = (uint32_t)(sa * vis * master) * 256 / 255;
+        col[dy] = over(col[dy], rgb, std::min(256u, a));
+      }
+    }
+  }
+
+  // 2) "bluepilot" wordmark: glides cleanly into place with a smooth left-to-right light reveal + sheen
+  if (wordT > 0.005f) {
+    const float revealX = split - 90.0f + wordT * (lw - split + 180.0f);
+    const int shift = (int)lroundf(-wordSlide);
+    for (int sx = split; sx < lw; sx++) {
+      const int dx = lx + sx + shift;
+      if (dx < 0 || dx >= c.w) continue;
+      const float vis = clamp01((revealX - sx) / 96.0f);
+      if (vis <= 0.004f) continue;
+      uint32_t* col = c.column(dx);
+      const float alphaBase = vis * master;
+      for (int sy = 0; sy < lh; sy++) {
+        const uint32_t sp = src[(size_t)sy * lw + sx];
+        const uint32_t sa = sp >> 24;
+        if (!sa) continue;
+        const int dy = ly + sy;
+        if (dy < 0 || dy >= c.h) continue;
+        uint32_t rgb = sp & 0xffffff;
+        if (sheenOn > 0.01f) {
+          const float d = fabsf((sx - sy * 0.55f) - sheenPos) / 76.0f;
+          if (d < 1.0f) rgb = plus(rgb, {210, 238, 255}, (1.0f - d * d) * 0.38f * sheenOn);
+        }
+        const uint32_t a = (uint32_t)(sa * alphaBase) * 256 / 255;
+        col[dy] = over(col[dy], rgb, std::min(256u, a));
+      }
     }
   }
 }

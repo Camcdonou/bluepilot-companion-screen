@@ -208,6 +208,7 @@ add("wake_dark", dark)
 add("wake_lit", lit)
 sign = Image.open(ART / "night_sign.png").convert("RGBA")
 add("wake_sign", sign)
+add("bp_logo", Image.open(ART / "bluepilot_logo.png").convert("RGBA"))
 # ===== the two on the map: a few flat faces each. x is metres ahead of the nose, y to the right, z up =====
 def solid(faces, k, long, wide, w, h, top):
     """k pixels a metre, seen from 47 degrees up; its nose stands on the ground `top` below the upper edge."""

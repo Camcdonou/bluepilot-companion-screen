@@ -287,7 +287,7 @@ void Settings::drawDeviceHub(Canvas& c) const {
   // Startup Screen card
   c.box(1084, 190, 374, 112, 14, CARD);
   c.text(1102, 210, "Startup screen", 17, SOFT, false, LEFT);
-  c.text(1102, 230, "Shows device name at power-on", 14, FAINT, false, LEFT);
+  c.text(1102, 230, "BluePilot animation at power-on", 14, FAINT, false, LEFT);
   const bool wakeOn = get("wake") == 1;
   c.box(DEV_WAKE_OFF.x, DEV_WAKE_OFF.y, DEV_WAKE_OFF.w, DEV_WAKE_OFF.h, DEV_WAKE_OFF.r, !wakeOn ? TEAL : KEY);
   c.text(DEV_WAKE_OFF.x + DEV_WAKE_OFF.w / 2, DEV_WAKE_OFF.y + DEV_WAKE_OFF.h / 2, "Off", 20, !wakeOn ? BLACK : WHITE);
