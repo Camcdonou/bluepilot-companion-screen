@@ -319,6 +319,29 @@ static bool fetchManagedObjects(DBusConnection* bus, ManagedState& out) {
   return true;
 }
 
+static bool deviceStillConnected(DBusConnection* bus, const std::string& devPath) {
+  DBusMessage* msg = dbus_message_new_method_call(BLUEZ_DEST, devPath.c_str(), "org.freedesktop.DBus.Properties", "Get");
+  if (!msg) return true;
+  const char* iface = "org.bluez.Device1";
+  const char* prop = "Connected";
+  dbus_message_append_args(msg, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID);
+  DBusError err;
+  dbus_error_init(&err);
+  DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, msg, 1500, &err);
+  dbus_message_unref(msg);
+  if (dbus_error_is_set(&err)) dbus_error_free(&err);
+  if (!rep) return false;
+  bool conn = false;
+  DBusMessageIter it;
+  if (dbus_message_iter_init(rep, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_VARIANT) {
+    DBusMessageIter sub;
+    dbus_message_iter_recurse(&it, &sub);
+    conn = readVariantBool(&sub);
+  }
+  dbus_message_unref(rep);
+  return conn;
+}
+
 static bool callSimple(DBusConnection* bus, const std::string& path, const char* iface, const char* method, int timeoutMs = 6000) {
   DBusMessage* msg = dbus_message_new_method_call(BLUEZ_DEST, path.c_str(), iface, method);
   if (!msg) return false;
@@ -493,16 +516,25 @@ static bool connectAndResolve(DBusConnection* bus, const std::string& wantMac, c
 
   if (!found->connected) {
     if (!callSimple(bus, devPathOut, "org.bluez.Device1", "Connect", 10000)) {
-      // Stale BlueZ cache entry (e.g. rotated pairing window): remove and rediscover once
-      DBusMessage* rm = dbus_message_new_method_call(BLUEZ_DEST, ADAPTER_PATH, "org.bluez.Adapter1", "RemoveDevice");
-      if (rm) {
-        const char* p = devPathOut.c_str();
+      // Stale BlueZ cache entry (e.g. rotated random BLE address): remove it and any other stale matches
+      auto removeDev = [&](const std::string& path) {
+        DBusMessage* rm = dbus_message_new_method_call(BLUEZ_DEST, ADAPTER_PATH, "org.bluez.Adapter1", "RemoveDevice");
+        if (!rm) return;
+        const char* p = path.c_str();
         dbus_message_append_args(rm, DBUS_TYPE_OBJECT_PATH, &p, DBUS_TYPE_INVALID);
         DBusError err;
         dbus_error_init(&err);
         if (DBusMessage* rep = dbus_connection_send_with_reply_and_block(bus, rm, 2000, &err)) dbus_message_unref(rep);
         if (dbus_error_is_set(&err)) dbus_error_free(&err);
         dbus_message_unref(rm);
+      };
+      removeDev(devPathOut);
+      if (!svcLo.empty()) {
+        for (const auto& d : st.devices) {
+          if (d.path == devPathOut || d.connected) continue;
+          for (const auto& u : d.uuids)
+            if (u == svcLo) { removeDev(d.path); break; }
+        }
       }
       startLeDiscovery(bus);
       const double retryUntil = monoNow() + 5.0;
@@ -699,9 +731,21 @@ void BpBle::loop() {
       activeName = bond.name.empty() ? "BluePilot" : bond.name;
     }
 
+    if (livePaused) {
+      while (livePaused && !quit && !forgetReq) {
+        {
+          std::lock_guard<std::mutex> l(m);
+          if (pairReq.pending) break;
+        }
+        if (!deviceStillConnected(bus, devPath)) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      }
+      continue;
+    }
+
     BpBytes ch;
     if (!gattRead(bus, charPath, ch) || (ch.size() != 16 && ch.size() != 17)) {
-      callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
+      if (!livePaused) callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
       std::this_thread::sleep_for(std::chrono::milliseconds(800));
       continue;
     }
@@ -711,7 +755,7 @@ void BpBle::loop() {
     const BpBytes proof = cipher.init(driving ? BpCipher::LIVE_RECONNECT : BpCipher::PARKED_RECONNECT, bond.secret, ch);
     BpBytes helloCt, helloPlain;
     if (!gattWrite(bus, charPath, proof) || !gattRead(bus, charPath, helloCt) || !cipher.openReply(0, helloCt, helloPlain)) {
-      callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
+      if (!livePaused) callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
       std::this_thread::sleep_for(std::chrono::seconds(1));
       continue;
     }
@@ -747,11 +791,31 @@ void BpBle::loop() {
       };
       if (liveEnabled) loadLiveSettings();
 
-      double nextSnap = 0, nextPing = monoNow() + 3.0;
+      double nextSnap = 0, nextPing = monoNow() + 3.0, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 60.0;
       while (!quit && !forgetReq) {
         {
           std::lock_guard<std::mutex> l(m);
           if (pairReq.pending) break;
+        }
+        // When Tier 2 BLE L2CAP CoC is actively streaming on this ACL, do not poll GATT at 10 Hz
+        // and never break/disconnect on a GATT error. Watch local Connected state every 2 s, and
+        // send a single fire-and-forget op 0 write every 60 s to keep BP8's 180 s IDLE_SECONDS alive.
+        if (livePaused) {
+          const double t = monoNow();
+          if (t >= nextLinkCheck) {
+            nextLinkCheck = t + 2.0;
+            if (!deviceStillConnected(bus, devPath)) break;
+          }
+          if (t >= nextKeepAlive) {
+            nextKeepAlive = t + 60.0;
+            if (gattWrite(bus, charPath, cipher.sealCommand(seq + 1, 0, 0, {}))) {
+              seq++;
+              BpBytes ignored;
+              gattRead(bus, charPath, ignored);  // best-effort; never fail/disconnect on STALE_MS
+            }
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          continue;
         }
         // Pending setting write while driving
         WriteReq wr;
@@ -808,14 +872,6 @@ void BpBle::loop() {
           }
           std::lock_guard<std::mutex> l(m);
           bookmarkNote = msg;
-        }
-        if (livePaused) {
-          if (t >= nextPing) {
-            nextPing = t + 10.0;
-            if (!bpExchange(bus, charPath, cipher, seq, 0, 0, {}, pingPlain)) break;
-          }
-          std::this_thread::sleep_for(std::chrono::milliseconds(120));
-          continue;
         }
         if (!liveEnabled) {
           if (t >= nextPing) {
@@ -874,13 +930,31 @@ void BpBle::loop() {
         return true;
       };
 
-      bool ok = loadParkedCatalog();
-      double nextRefresh = monoNow() + watchEvery;
+      bool ok = livePaused ? true : loadParkedCatalog();
+      double nextRefresh = monoNow() + watchEvery, nextLinkCheck = monoNow() + 2.0, nextKeepAlive = monoNow() + 60.0;
       while (ok && !quit && !forgetReq) {
         {
           std::lock_guard<std::mutex> l(m);
           if (pairReq.pending) break;
         }
+        if (livePaused) {
+          const double t = monoNow();
+          if (t >= nextLinkCheck) {
+            nextLinkCheck = t + 2.0;
+            if (!deviceStillConnected(bus, devPath)) break;
+          }
+          if (t >= nextKeepAlive) {
+            nextKeepAlive = t + 60.0;
+            if (gattWrite(bus, charPath, cipher.sealCommand(seq + 1, 0, 0, {}))) {
+              seq++;
+              BpBytes ignored;
+              gattRead(bus, charPath, ignored);
+            }
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          continue;
+        }
+        if (panels.empty() && !loadParkedCatalog()) break;
         WriteReq wr;
         {
           std::lock_guard<std::mutex> l(m);
@@ -946,7 +1020,10 @@ void BpBle::loop() {
       }
     }
 
-    callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
+    // Never tear down an ACL that Tier 2 L2CAP is still actively using unless we're quitting/forgetting
+    if (!livePaused || quit || forgetReq || !deviceStillConnected(bus, devPath)) {
+      callSimple(bus, devPath, "org.bluez.Device1", "Disconnect", 2000);
+    }
     {
       std::lock_guard<std::mutex> l(m);
       connLabel.clear();
