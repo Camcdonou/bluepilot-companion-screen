@@ -175,7 +175,7 @@ Device 11:22:33:44:55:66 11:22:33:44:55:66
 Device 02:00:4e:e5:9e:b3 BP-4E9B
 Device 02:00:11:22:33:44 BluePilot
 Device 02:00:4E:E5:9E:B3 BP-4E9B'
-bt_out=$(printf '%s\n' "$bt_in" | ./board/overlay/usr/sbin/tina-bt scan-parse)
+bt_out=$(printf '%s\n' "$bt_in" | "$here/board/overlay/usr/sbin/tina-bt" scan-parse)
 ok "tina-bt prioritizes BP-XXXX and drops nameless MACs" '[ "$(printf "%s\n" "$bt_out" | wc -l | tr -d " ")" = "3" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 1p)" = "$(printf "2\t02:00:4E:E5:9E:B3\tBP-4E9B")" ] && [ "$(printf "%s\n" "$bt_out" | sed -n 2p)" = "$(printf "1\t02:00:11:22:33:44\tBluePilot")" ]'
-ok "tina-bt forget clears saved bond" 'printf "name=BP-4E9B\n" > "$t/bond"; mkdir -p "$t/hci0"; BT_STATE="$t/bt-state" BT_BOND="$t/bond" BT_HCI="$t/hci0" ./board/overlay/usr/sbin/tina-bt forget && [ ! -e "$t/bond" ] && [ "$(cat "$t/bt-state")" = "ready Ready" ]'
+ok "tina-bt forget clears saved bond" 'printf "name=BP-4E9B\n" > "$t/bond"; mkdir -p "$t/hci0"; BT_STATE="$t/bt-state" BT_BOND="$t/bond" BT_HCI="$t/hci0" "$here/board/overlay/usr/sbin/tina-bt" forget && [ ! -e "$t/bond" ] && [ "$(cat "$t/bt-state")" = "ready Ready" ]'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]
