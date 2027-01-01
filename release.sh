@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts a version on GitHub, for the Update button.
-#   ./release.sh dev "what's new"   builds what is committed, as the version in VERSION
-#   ./release.sh stable 0.2.0       makes a dev version the stable one, the very same file
+#   ./release.sh dev "what's new"   builds what is committed on dev, as the version in VERSION
+#   ./release.sh stable 0.2.0       makes a dev version the stable one, and moves main up to it
 # The signing key never leaves this Mac: SIGNING_KEY, or ~/.config/bluepilot-companion-screen/signing.key.
 # Whoever has it can put software on every screen, and without it no screen takes an update.
 set -e
@@ -60,6 +60,10 @@ Sources of the open source parts: [$parts](../../releases/tag/$parts)" "$at/upda
 stable)
 	version=$2; at=out/$version
 	[ -n "$version" ] || stop "Which version?"
+	[ "$(git branch --show-current)" != main ] || [ -z "$(git status --porcelain)" ] || stop "Commit or clean main first"
+	git fetch -q origin main "refs/tags/v$version:refs/tags/v$version" || stop "Tag v$version or branch main is missing on origin"
+	commit=$(git rev-parse "v$version^{commit}")
+	git merge-base --is-ancestor origin/main "$commit" || stop "v$version isn't ahead of main"
 	[ -e "$at/update.tar" ] || { mkdir -p "$at"; gh release download "v$version" -p update.tar -D "$at"; }
 	# Only what Dev was given, as signed then
 	[ -e "$at/update.signed" ] || stop "$at/update.signed is missing, so there's no proof this is the version Dev had"
@@ -68,6 +72,8 @@ stable)
 	sign stable "$version" "$at/update.tar" "$(sed -n 's/^note=//p' "$at/update.signed")" "$at/stable/update.signed"
 	gh release upload "v$version" "$at/stable/update.signed" --clobber
 	gh release edit "v$version" --prerelease=false --latest
+	git push -q origin "$commit:refs/heads/main"
+	if [ "$(git branch --show-current)" = main ]; then git merge --ff-only -q "$commit"; else git branch -f main "$commit"; fi
 	echo "$version is out for Stable" ;;
 *)
 	stop './release.sh dev "what is new" | stable <version>' ;;

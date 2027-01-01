@@ -189,14 +189,14 @@ key there, and its own address in `tina-update`.
 
 ### Putting a version out
 
-Work is on the branch `dev`. Raise `VERSION`, commit, push, and then:
+`main` holds the latest Stable version, and new work goes on `dev`. Raise `VERSION`, commit, push, and then:
 
     ./release.sh dev "What's new, in a few words"
     ./release.sh stable 0.2.0
 
 The first builds it, tests it, signs it and puts it on GitHub for screens set to Dev. The second, after some drives,
-gives the very same file to everyone. The signing key is only on the Mac, in `~/.config/bluepilot-companion-screen`:
-keep a copy somewhere safe, because without it no screen takes another update.
+gives the very same file to everyone and moves `main` up to that version. The signing key is only on the Mac, in
+`~/.config/bluepilot-companion-screen`: keep a copy somewhere safe, because without it no screen takes another update.
 
 ### Straight from the Mac
 
