@@ -328,5 +328,37 @@ assert rc == 0 and d["ok"] and d["action"] == "uninstall"
 assert not os.path.exists(dest)
 assert not os.path.exists(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
 assert os.path.isdir(op_dir)
+
+# 8. As on the comma: / is read-only until it is remounted, and systemctl can switch nothing off before that
+fake, running = os.path.join(tmp, "comma-bin"), os.path.join(tmp, "comma-runs")
+unit, wants = os.path.join(sd_dir, "bp-companion-rfcomm.service"), os.path.join(sd_dir, "multi-user.target.wants")
+link = os.path.join(wants, "bp-companion-rfcomm.service")
+os.makedirs(fake); os.makedirs(wants)
+for name, body in {
+    "sudo": "[ \"$1\" = -n ] && shift; exec \"$@\"",
+    "findmnt": "[ -w \"$BP_SYSTEMD_DIR\" ] && echo rw,relatime || echo ro,relatime",
+    "mount": "case \"$*\" in *remount,rw*) m=755 ;; *) m=555 ;; esac; chmod $m \"$BP_SYSTEMD_DIR\" \"$BP_SYSTEMD_DIR/multi-user.target.wants\"",
+    "systemctl": "case \"$1\" in is-active) [ -e \"$RUNNING\" ] ;; stop) [ -n \"${STUCK:-}\" ] || rm -f \"$RUNNING\" ;; disable) [ -w \"$BP_SYSTEMD_DIR\" ] || exit 1; case \"$*\" in *--now*) rm -f \"$RUNNING\" ;; esac ;; esac",
+}.items():
+    with open(os.path.join(fake, name), "w") as f: f.write("#!/bin/bash\n" + body + "\n")
+    os.chmod(os.path.join(fake, name), 0o755)
+comma = dict(BP_NO_SYSTEMCTL="0", RUNNING=running, PATH=fake + os.pathsep + os.environ["PATH"])
+def lay(files):
+    os.chmod(sd_dir, 0o755); os.chmod(wants, 0o755)
+    open(running, "w").close()
+    if not os.path.islink(link): os.symlink(unit, link)
+    if files:
+        os.makedirs(dest, exist_ok=True); shutil.copy(os.path.join(src_dir, "bp_rfcomm_bridge.py"), dest); open(unit, "w").close()
+    os.chmod(wants, 0o555); os.chmod(sd_dir, 0o555)
+for files in (True, False):  # False: what an uninstall before 0.6.1 left behind
+    lay(files)
+    rc, d = run("--headless", "--uninstall", "--json", extra_env=comma)
+    assert rc == 0 and d["ok"] and d["action"] == "uninstall", (files, rc, d)
+    assert not any(map(os.path.lexists, (running, unit, link, dest))), files
+    assert os.geteuid() == 0 or not os.access(sd_dir, os.W_OK)  # read-only again
+lay(True)
+rc, d = run("--headless", "--uninstall", "--json", extra_env=dict(comma, STUCK="1"))
+assert rc == 1 and not d["ok"] and os.path.exists(dest) and os.path.exists(unit)
+os.chmod(sd_dir, 0o755); os.chmod(wants, 0o755)
 PY'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

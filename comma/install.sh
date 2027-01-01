@@ -21,7 +21,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.0"
+INSTALLER_VERSION="0.6.1"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
@@ -581,10 +581,15 @@ remount_root_rw_if_needed() {
   fi
 }
 
+service_runs() {
+  [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE"
+}
+
 do_uninstall() {
-  local inst
+  local inst link
   inst=$(jget addon.installed)
-  if [ "$inst" != "1" ] && [ ! -f "$SYSTEMD_DIR/$SERVICE" ] && [ ! -d "$DEST" ]; then
+  link="$SYSTEMD_DIR/multi-user.target.wants/$SERVICE"
+  if [ "$inst" != "1" ] && [ ! -f "$SYSTEMD_DIR/$SERVICE" ] && [ ! -L "$link" ] && [ ! -d "$DEST" ] && ! service_runs; then
     add_change "Nothing to remove (add-on not installed)"
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "noop" 0
@@ -601,20 +606,25 @@ do_uninstall() {
     if [ "$JSON_OUT" -eq 1 ]; then
       emit_json_result 1 "dry_run" 0
     else
-      info "[dry-run] Would stop/disable $SERVICE, remove $SYSTEMD_DIR/$SERVICE, and remove $DEST."
+      info "[dry-run] Would stop and disable $SERVICE, remove $SYSTEMD_DIR/$SERVICE, and remove $DEST."
       info "[dry-run] /data/openpilot and native BluePilot 8 BLE are untouched."
     fi
     return 0
   fi
 
   if [ "${BP_NO_SYSTEMCTL:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    sudo systemctl disable --now "$SERVICE" 2>/dev/null || true
-    add_change "Disabled and stopped $SERVICE"
-    if [ -f "$SYSTEMD_DIR/$SERVICE" ]; then
-      remount_root_rw_if_needed
-      sudo rm -f "$SYSTEMD_DIR/$SERVICE"
-      add_change "Removed $SYSTEMD_DIR/$SERVICE"
+    # First of all: on the comma / is read-only, and there "disable --now" fails before it stops anything.
+    remount_root_rw_if_needed
+    sudo systemctl stop "$SERVICE" 2>/dev/null || true
+    if service_runs; then
+      add_change "$SERVICE does not stop; nothing was removed"
+      [ "$JSON_OUT" -eq 1 ] && emit_json_result 0 "uninstall" 1
+      err_msg "$SERVICE does not stop. Nothing was removed."
+      exit 1
     fi
+    sudo systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+    sudo rm -f "$SYSTEMD_DIR/$SERVICE" "$link"
+    add_change "Stopped and removed $SERVICE"
     sudo systemctl daemon-reload 2>/dev/null || true
   elif [ -f "$SYSTEMD_DIR/$SERVICE" ]; then
     rm -f "$SYSTEMD_DIR/$SERVICE"
