@@ -218,8 +218,80 @@ try:
     c.sendall(b"{\"id\":2,\"op\":\"control\",\"body\":{\"pin\":\"1234\"}}\n")
     r2 = json.loads(c.recv(4096).decode().splitlines()[0])
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
+    c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
+    r3 = json.loads(c.recv(4096).decode().splitlines()[0])
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.4.0"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
+PY'
+
+# --- comma/install.sh: compatibility check, headless install/upgrade/dry-run/uninstall, and JSON output ---
+ok "comma installer headless check, dry-run, install, idempotent noop, upgrade, and uninstall" 'python3 - "$here/comma/install.sh" "$here/comma" "$t" << "PY"
+import json, os, shutil, subprocess, sys
+
+installer, src_dir, tmp = sys.argv[1:]
+dest = os.path.join(tmp, "companion-bt")
+op_dir = os.path.join(tmp, "openpilot")
+params = os.path.join(tmp, "params")
+sd_dir = os.path.join(tmp, "systemd")
+os.makedirs(os.path.join(op_dir, "common"), exist_ok=True)
+os.makedirs(os.path.join(op_dir, "bluepilot", "system", "bluetooth"), exist_ok=True)
+os.makedirs(params, exist_ok=True)
+open(os.path.join(op_dir, "common", "version.h"), "w").write("#define COMMA_VERSION \"0.9.8-bp8\"\n")
+open(os.path.join(params, "BluetoothEnabled"), "w").write("0")
+
+env = dict(os.environ, BP_DEST=dest, BP_OPENPILOT=op_dir, BP_PARAMS=params,
+           BP_SYSTEMD_DIR=sd_dir, BP_NO_SYSTEMCTL="1", BP_ALLOW_NO_BT_SOCKET="1")
+
+def run(*args, extra_env=None):
+    e = dict(env, **(extra_env or {}))
+    p = subprocess.run(["bash", installer, *args], capture_output=True, text=True, env=e)
+    return p.returncode, json.loads(p.stdout) if "--json" in args and p.stdout.strip() else p.stdout
+
+# 1. Headless compatibility check (read-only)
+rc, d = run("--headless", "--check", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["compatible"] and d["action"] == "check"
+assert d["bluepilot"]["native_ble"] is True and d["bluepilot"]["version"] == "0.9.8-bp8"
+assert d["addon"]["installed"] is False and d["addon"]["version_relation"] == "new_install"
+assert not os.path.exists(dest)
+
+# 2. Dry-run install leaves filesystem untouched
+rc, d = run("--headless", "--install", "--dry-run", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["dry_run"] and d["action"] == "dry_run"
+assert not os.path.exists(dest) and open(os.path.join(params, "BluetoothEnabled")).read() == "0"
+
+# 3. Real headless install
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "install"
+assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+assert open(os.path.join(params, "BluetoothEnabled")).read().strip() == "1"
+assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
+
+# 4. Idempotent re-run is a clean noop (exit 0)
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_relation"] == "up_to_date"
+
+# 5. Simulated older installed version triggers upgrade
+open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
+rc, d = run("--headless", "--install", "--source", src_dir, "--json")
+assert rc == 0 and d["ok"] and d["action"] == "upgrade"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+
+# 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
+bad_src = os.path.join(tmp, "bad_src")
+os.makedirs(bad_src, exist_ok=True)
+open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
+rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
+assert rc == 3 and not d["ok"] and not d["compatible"]
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.4.0"
+
+# 7. Headless uninstall removes add-on & unit while leaving openpilot intact
+rc, d = run("--headless", "--uninstall", "--json")
+assert rc == 0 and d["ok"] and d["action"] == "uninstall"
+assert not os.path.exists(dest)
+assert not os.path.exists(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
+assert os.path.isdir(op_dir)
 PY'
 echo "$ran checks, $bad failed"; [ $bad = 0 ]

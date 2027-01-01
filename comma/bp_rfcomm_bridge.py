@@ -28,6 +28,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+BRIDGE_VERSION = "0.4.0"
+MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_CHANNEL = 22
 DEFAULT_UPSTREAM = "http://127.0.0.1:8099"
@@ -271,13 +273,20 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, cereal
             except Exception:
                 continue
 
-            res = upstream.call(op, body)
-            if res is not None:
-                code, out = res
-            elif op == "state":
-                code, out = 200, cereal.build_state()
+            if op == "version":
+                code, out = 200, {
+                    "version": BRIDGE_VERSION,
+                    "upstream": upstream.base,
+                    "upstream_reachable": upstream.available(),
+                }
             else:
-                code, out = 404, {"error": "upstream companion_server not running"}
+                res = upstream.call(op, body)
+                if res is not None:
+                    code, out = res
+                elif op == "state":
+                    code, out = 200, cereal.build_state()
+                else:
+                    code, out = 404, {"error": "upstream companion_server not running"}
 
             reply = json.dumps({"id": req_id, "code": code, "body": out}, separators=(",", ":")).encode("utf-8") + b"\n"
             conn.sendall(reply)
@@ -321,12 +330,62 @@ def serve_tcp(port: int, upstream: UpstreamHttp, cereal: CerealFallback) -> None
         srv.close()
 
 
+def self_check(upstream_url: str) -> tuple[bool, dict[str, Any]]:
+    py_ok = sys.version_info >= MIN_PYTHON
+    bt_api = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM")
+    rfcomm_sock = False
+    rfcomm_err = ""
+    if bt_api:
+        try:
+            s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            s.close()
+            rfcomm_sock = True
+        except OSError as exc:
+            rfcomm_err = str(exc)
+    cereal_ok = False
+    try:
+        import importlib.util
+        cereal_ok = importlib.util.find_spec("cereal") is not None
+    except Exception:
+        cereal_ok = False
+    upstream_ok = False
+    if upstream_url:
+        try:
+            req = urllib.request.Request(upstream_url.rstrip("/") + "/state", method="GET")
+            with urllib.request.urlopen(req, timeout=0.6) as resp:
+                upstream_ok = resp.status == 200
+        except Exception:
+            upstream_ok = False
+    ok = py_ok and bt_api and (rfcomm_sock or os.environ.get("BP_ALLOW_NO_BT_SOCKET") == "1")
+    return ok, {
+        "bridge_version": BRIDGE_VERSION,
+        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+        "python_ok": py_ok,
+        "af_bluetooth": bt_api,
+        "rfcomm_socket_ok": rfcomm_sock,
+        "rfcomm_error": rfcomm_err,
+        "cereal_available": cereal_ok,
+        "upstream_reachable": upstream_ok,
+        "compatible": ok,
+    }
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="BluePilot Companion Bluetooth RFCOMM bridge")
     p.add_argument("--channel", type=int, default=DEFAULT_CHANNEL, help="RFCOMM channel (default: 22)")
     p.add_argument("--upstream", default=DEFAULT_UPSTREAM, help="Local companion HTTP URL (default: http://127.0.0.1:8099)")
     p.add_argument("--tcp", type=int, default=0, help="Bench-test over localhost TCP instead of RFCOMM")
+    p.add_argument("--version", action="store_true", help="Print bridge version and exit")
+    p.add_argument("--self-check", action="store_true", help="Run JSON compatibility self-check and exit")
     args = p.parse_args()
+
+    if args.version:
+        print(BRIDGE_VERSION)
+        return 0
+    if args.self_check:
+        ok, info = self_check(args.upstream)
+        print(json.dumps(info, separators=(",", ":")))
+        return 0 if ok else 3
 
     upstream = UpstreamHttp(args.upstream)
     cereal = CerealFallback()

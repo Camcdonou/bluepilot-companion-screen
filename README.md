@@ -17,7 +17,7 @@ It is a tiny read-only Linux image built with [Buildroot](https://buildroot.org)
 3. Done! Bluetooth handles the comma link while Wi-Fi stays in station (Home) mode for OTA updates and SSH.
 
 ### Optional Comma Add-on for Offline Map & Full Controls (Tier 2)
-On your comma over SSH (never modifies `/data/openpilot`, survives BluePilot updates):
+On your comma over SSH — runs an interactive compatibility & version check wizard before installing (never modifies `/data/openpilot`, survives BluePilot updates):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash
@@ -27,6 +27,15 @@ To remove it cleanly at any time:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Camcdonou/bluepilot-companion-screen/dev/comma/install.sh | bash -s -- --uninstall
+```
+
+**Headless / AI-agent flags** (non-interactive, machine-readable `--json`, exit code `0` ok / `3` incompatible):
+
+```sh
+./comma/install.sh --headless --check --json      # inspect installed version & compatibility
+./comma/install.sh --headless --install --json    # verify compatibility, install/upgrade idempotently
+./comma/install.sh --headless --install --dry-run --json
+./comma/install.sh --headless --uninstall --json  # clean removal
 ```
 
 ## What is on the card
