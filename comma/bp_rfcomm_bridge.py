@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-BRIDGE_VERSION = "0.4.5"
+BRIDGE_VERSION = "0.4.6"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -44,7 +44,7 @@ BT_SECURITY = 4
 BT_SECURITY_LOW = 1
 BT_SNDMTU = 12
 BT_RCVMTU = 13
-MAX_CHUNK = 240  # Fits in a single BLE 5.0 247-byte LE PDU without L2CAP SDU fragmentation
+MAX_CHUNK = 224  # Fits inside 230-byte BLE L2CAP MPS (+2-byte SDU len = 226) with zero fragmentation
 
 
 class UpstreamHttp:

@@ -100,7 +100,7 @@ static const int SOL_BT = 274;
 static const int BT_SECURITY_ = 4;
 static const uint8_t BT_SECURITY_LOW_ = 1;
 static const uint16_t L2CAP_PSM = 0x0080;
-static const size_t L2CAP_CHUNK = 512;
+static const size_t L2CAP_CHUNK = 224;
 
 struct SockAddrL2 {
   sa_family_t l2_family;
@@ -123,40 +123,43 @@ static bool parseBdaddr(const std::string& mac, uint8_t out[6]) {
   return true;
 }
 
-static bool sendAll(int fd, const std::string& line, double timeoutS) {
+static bool sendAll(int fd, const std::string& line, double timeoutS, int* errOut = nullptr) {
   const double until = rNow() + timeoutS;
   size_t off = 0;
   while (off < line.size()) {
     const double left = until - rNow();
-    if (left <= 0) return false;
+    if (left <= 0) { if (errOut) *errOut = ETIMEDOUT; return false; }
     pollfd p = {fd, POLLOUT, 0};
-    if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) return false;
+    if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) { if (errOut) *errOut = ETIMEDOUT; return false; }
     const size_t chunk = std::min(L2CAP_CHUNK, line.size() - off);
     const ssize_t n = ::send(fd, line.data() + off, chunk, MSG_NOSIGNAL);
     if (n > 0) off += (size_t)n;
-    else if (errno != EAGAIN && errno != EINTR) return false;
+    else if (errno != EAGAIN && errno != EINTR) { if (errOut) *errOut = errno; return false; }
   }
   return true;
 }
 
-static bool recvLine(int fd, std::string& buf, std::string& out, double timeoutS) {
-  const double until = rNow() + timeoutS;
+static bool recvLine(int fd, std::string& buf, std::string& out, double idleTimeoutS, int* errOut = nullptr, double maxTotalS = 15.0) {
+  const double hardUntil = rNow() + std::max(idleTimeoutS, maxTotalS);
+  double idleUntil = rNow() + idleTimeoutS;
   for (;;) {
     if (const size_t nl = buf.find('\n'); nl != std::string::npos) {
       out = buf.substr(0, nl);
       buf.erase(0, nl + 1);
       return true;
     }
-    if (buf.size() > 512 * 1024) return false;
-    const double left = until - rNow();
-    if (left <= 0) return false;
+    if (buf.size() > 512 * 1024) { if (errOut) *errOut = EMSGSIZE; return false; }
+    const double left = std::min(idleUntil, hardUntil) - rNow();
+    if (left <= 0) { if (errOut) *errOut = ETIMEDOUT; return false; }
     pollfd p = {fd, POLLIN, 0};
-    if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) return false;
+    if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) { if (errOut) *errOut = ETIMEDOUT; return false; }
     char tmp[8192];
     const ssize_t n = recv(fd, tmp, sizeof tmp, 0);
-    if (n > 0) buf.append(tmp, (size_t)n);
-    else if (n == 0) return false;
-    else if (errno != EAGAIN && errno != EINTR) return false;
+    if (n > 0) {
+      buf.append(tmp, (size_t)n);
+      idleUntil = rNow() + idleTimeoutS;
+    } else if (n == 0) { if (errOut) *errOut = 0; return false; }
+    else if (errno != EAGAIN && errno != EINTR) { if (errOut) *errOut = errno; return false; }
   }
 }
 
@@ -167,6 +170,11 @@ static int l2capConnect(const std::string& mac, uint8_t addrType, double timeout
   if (fd < 0) return -1;
   BtSecurity sec = {BT_SECURITY_LOW_, 0};
   setsockopt(fd, SOL_BT, BT_SECURITY_, &sec, sizeof sec);
+  // Bind local socket as LE so Linux sets chan->mode = L2CAP_MODE_LE_FLOWCTL (2-byte SDU header)
+  SockAddrL2 local = {};
+  local.l2_family = AF_BT;
+  local.l2_bdaddr_type = 1;  // BDADDR_LE_PUBLIC
+  bind(fd, (sockaddr*)&local, sizeof local);
   fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
   SockAddrL2 addr = {};
   addr.l2_family = AF_BT;
@@ -219,7 +227,13 @@ void BpRfcomm::loop() {
       peerLabel = "BT+ \u00b7 " + name;
       menuVer.clear();
     }
-    printf("bp-l2cap: connected to %s (%s type=%d) PSM 0x%04x\n", name.c_str(), mac.c_str(), (int)addrType, (unsigned)L2CAP_PSM);
+    uint16_t sndMtu = 0, rcvMtu = 0;
+    socklen_t ml = sizeof sndMtu;
+    getsockopt(fd, SOL_BT, 12, &sndMtu, &ml);
+    ml = sizeof rcvMtu;
+    getsockopt(fd, SOL_BT, 13, &rcvMtu, &ml);
+    printf("bp-l2cap: connected to %s (%s type=%d) PSM 0x%04x sndMtu=%u rcvMtu=%u\n",
+           name.c_str(), mac.c_str(), (int)addrType, (unsigned)L2CAP_PSM, (unsigned)sndMtu, (unsigned)rcvMtu);
 
     std::string rxBuf;
     auto rpc = [&](const std::string& op, const std::string& bodyJson, Json& repOut, int& codeOut, double timeoutS = 2.0) -> bool {
@@ -227,11 +241,21 @@ void BpRfcomm::loop() {
       std::string line = "{\"id\":" + std::to_string(id) + ",\"op\":\"" + op + "\"";
       if (!bodyJson.empty()) line += ",\"body\":" + bodyJson;
       line += "}\n";
-      if (!sendAll(fd, line, timeoutS)) return false;
+      int err = -1;
+      if (!sendAll(fd, line, timeoutS, &err)) {
+        printf("bp-l2cap: %s send failed err=%d\n", op.c_str(), err);
+        return false;
+      }
       std::string resp;
-      if (!recvLine(fd, rxBuf, resp, timeoutS)) return false;
+      if (!recvLine(fd, rxBuf, resp, timeoutS, &err)) {
+        printf("bp-l2cap: %s recv failed err=%d rxBuf=%zu\n", op.c_str(), err, rxBuf.size());
+        return false;
+      }
       Json env;
-      if (!Json::parse(resp, env) || env.kind != Json::OBJECT) return false;
+      if (!Json::parse(resp, env) || env.kind != Json::OBJECT) {
+        printf("bp-l2cap: %s bad json len=%zu\n", op.c_str(), resp.size());
+        return false;
+      }
       codeOut = (int)env["code"].value(0);
       repOut = env["body"];
       return true;
