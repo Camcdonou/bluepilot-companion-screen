@@ -20,6 +20,7 @@ class Lamp {
     const bool read = fscanf(f, "%f %f %f", &hz, &a, &b) == 3;
     fclose(f);
     if (!read || !(hz >= 50 && hz <= 50000) || !(a >= 0 && a <= 100) || !(b >= 0 && b <= 100) || std::fabs(a - b) < 1) return false;
+    if (hz == 1000) hz = 200;  // what tina-lamp kept before 0.6.1, and it makes the strip whine
     period = std::lround(1e9 / hz); dim = a / 100; bright = b / 100;
     write(chip + "/export", 0);  // fails when it already is, which is fine
     write(pin + "/duty_cycle", 0);  // a period shorter than the signal still set is refused
