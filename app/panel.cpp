@@ -71,7 +71,7 @@ void Panel::down(float x, float y) {
     held = -1; press = {}; press.x = x; press.y = y;
     const bool warned = history.warning().id && !inReverse;
     const Box& b = warned ? GOT_IT : MORE;
-    if (!inReverse && x > b.x - 30 && x < b.x + b.w + 30 && y > b.y - 24 && y < b.y + b.h + 24) { press.box = b; press.on = press.down = true; }
+    if (!inReverse && x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 12 && y < b.y + b.h + 12) { press.box = b; press.on = press.down = true; }
     return;
   }
   if (const Drive::Alert::Level l = alerts.now().level; l == Drive::Alert::ALL || (l >= Drive::Alert::LOUD && x >= KEYS)) { held = -1; press = {}; return; }  // what is under it can't be seen
@@ -885,13 +885,14 @@ void Panel::drawPlain(Canvas& c, float dt) {
   if (backing < 1) {
     if (plainAge > (plainCats < CATS_UP ? 0 : 0.1f)) { drawSimple(plainPage.c, drive, history, plainCats); plainAge = 0; }
     std::copy_n(plainPage.c.px.get(), (size_t)WIDE * TALL, c.px.get());
+    if (!history.warning().id) tail.drawPlain(c, 1);  // over the clock
   }
   if (backing > 0) {  // the same picture as always, with the time where the keys would be
     Canvas& s = behind;
     if (inReverse) {
       back.draw(s, drive);
       s.fill(0, KEYS, PAPER);
-      s.box(8, 8, KEYS - 16, TALL - 16, 16, {17, 22, 29});
+      s.box(8, 8, KEYS - 16, TALL - 16, 34, PLAINLY);
       const std::string t = clockText(drive.truck);
       s.text(KEYS / 2.0f, 146, t.c_str(), 130, WHITE); if (drive.truck.hour >= 0) s.text(KEYS / 2.0f, 246, drive.truck.hour < 12 ? "am" : "pm", 32, SOFT, false);
     }

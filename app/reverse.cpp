@@ -131,9 +131,9 @@ static int drawSensors(Canvas& c, const int (&near)[4], bool sensed) {
   return close;
 }
 
-static void drawTruck(Canvas& c) {
+static void drawTruck(Canvas& c, const char* name = "top") {
   const float one[3] = {1, 1, 1};
-  const Picture& truck = picture("top");
+  const Picture& truck = picture(name);
   c.sprite(truck, CX - truck.w() / 2, 0, truck.w(), truck.h(), one);
 }
 
@@ -192,7 +192,7 @@ void Behind::step(const Drive& d, float dt) {
   seen = any ? seen + dt : 0;
   const bool show = any && (on > 0.3f || close <= 3 || seen > 0.9f);  // one stray reading, with the time it is held, is gone before that
   on += ((show ? 1 : 0) - on) * (1 - expf(-dt * 5));
-  if (!show && on < 0.01f) on = 0;
+  if (fabsf((show ? 1 : 0) - on) < 0.01f) on = show;
   for (int s = 0; s < 2; s++) {
     Side& q = side[s];
     const int n = std::min(near[s ? 2 : 0], near[s ? 3 : 1]);
@@ -225,6 +225,19 @@ void Behind::drawBands(Canvas& c, float foot) const {
   }
 }
 
+// A picture on the screen, with round corners.
+static void lay(Canvas& c, Canvas& from, const Box& at, float alpha) {
+  const int w = from.w, h = from.h;
+  for (int x = 0; x < w; x++) {
+    uint32_t* p = c.column((int)at.x + x) + (int)at.y;
+    for (int y = 0; y < h; y++) {
+      const float qx = fabsf(x + 0.5f - w / 2.0f) - w / 2.0f + at.r, qy = fabsf(y + 0.5f - h / 2.0f) - h / 2.0f + at.r;
+      const float d = (qx > 0 && qy > 0 ? sqrtf(qx * qx + qy * qy) : std::max(qx, qy)) - at.r;
+      p[y] = over(p[y], from.column(x)[y], (uint32_t)(std::clamp(0.5f - d, 0.0f, 1.0f) * alpha * 256));
+    }
+  }
+}
+
 void Behind::drawCard(Canvas& c, float alpha) {
   alpha *= on;
   if (alpha < 0.02f) return;
@@ -237,7 +250,7 @@ void Behind::drawCard(Canvas& c, float alpha) {
     const float scale = 2.06f;  // of the reverse picture, from the tail of the truck to the last ring
     const int from = CX - (int)(w * scale / 2) - 2, to = CX + (int)(w * scale / 2) + 3;
     full.x0 = from; full.x1 = to;
-    drawFloor(full); drawSensors(full, near, true); drawTruck(full);
+    drawFloor(full); drawSensors(full, near, true); drawTruck(full, "top_going");
     for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) {
       uint32_t sum[3] = {};
       for (int i = 0; i < 16; i++) {
@@ -248,13 +261,24 @@ void Behind::drawCard(Canvas& c, float alpha) {
       card.column(x)[y] = sum[0] / 16 << 16 | sum[1] / 16 << 8 | sum[2] / 16;
     }
   }
-  const float r = CARD.r;
-  for (int x = 0; x < w; x++) {
-    uint32_t* p = c.column((int)CARD.x + x) + (int)CARD.y;
-    for (int y = 0; y < h; y++) {
-      const float qx = fabsf(x + 0.5f - w / 2.0f) - w / 2.0f + r, qy = fabsf(y + 0.5f - h / 2.0f) - h / 2.0f + r;
-      const float d = (qx > 0 && qy > 0 ? sqrtf(qx * qx + qy * qy) : std::max(qx, qy)) - r;
-      p[y] = over(p[y], card.column(x)[y], (uint32_t)(std::clamp(0.5f - d, 0.0f, 1.0f) * alpha * 256));
-    }
+  lay(c, card, CARD, alpha);
+}
+
+// The reverse picture where the simple screen has its clock.
+void Behind::drawPlain(Canvas& c, float alpha) {
+  alpha *= on;
+  if (alpha < 0.02f) return;
+  const int w = plain.w, h = plain.h, from = CX - w / 2;
+  const int close = *std::min_element(near, near + 4);
+  if (close < 15 && !std::equal(near, near + 4, large)) {  // it fades away as it was
+    std::copy_n(near, 4, large);
+    full.x0 = from; full.x1 = from + w;
+    full.fill(from, from + w, PLAINLY);
+    drawSensors(full, near, true); drawTruck(full, "top_going");
+    full.text(from + 24, 38, "Behind you", 21, {160, 176, 165}, false, LEFT);
+    if (close <= 3) full.text(from + w - 24, 38, "Very close", 25, RED, true, RIGHT);
+    for (int x = 0; x < w; x++) std::copy_n(full.column(from + x) + 8, h, plain.column(x));
   }
+  for (int x = 576; x < 576 + w; x++) for (int y = 0; y < 8; y++) c.column(x)[y] = over(c.column(x)[y], pack(PAPER), (uint32_t)(alpha * 256));  // the cats and their lamp
+  lay(c, plain, {576, 8, (float)w, (float)h, 34}, alpha);
 }

@@ -55,8 +55,8 @@ def sky_night():
     return s.resize((SKY_W, SKY_H), Image.LANCZOS)
 
 
-def backing():
-    """The back of the truck from above, for reversing: 62 pixels a metre, the bumper at row 136, with its shadow and lights."""
+def backing(lights=True):
+    """The back of the truck from above, for reversing: 62 pixels a metre, the bumper at row 136, with its shadow and, in reverse, its lights."""
     w, h, s = 240, 190, 4
     truck = Image.open(ART / "top.png").convert("RGBA")  # 238 pixels a metre, its middle at column 256, the bumper at row 1200
     f = 62 * s / 238
@@ -67,7 +67,7 @@ def backing():
     for x in (-46, 46):
         d.ellipse(((w / 2 + x - 17) * s, 122 * s, (w / 2 + x + 17) * s, 160 * s), fill=(255, 255, 255, 120))
     im.alpha_composite(dark.filter(ImageFilter.GaussianBlur(10 * s)))
-    im.alpha_composite(lamps.filter(ImageFilter.GaussianBlur(8 * s)))
+    if lights: im.alpha_composite(lamps.filter(ImageFilter.GaussianBlur(8 * s)))
     over = Image.new("RGBA", im.size); over.paste(truck, (round(w / 2 * s - 256 * f), round(136 * s - 1200 * f)))
     im.alpha_composite(over)
     return im.resize((w, h), Image.LANCZOS)
@@ -183,6 +183,16 @@ def waking():
     return off, lit
 
 
+def whole_shadow(im):  # the truck's shadow stops short at the picture's sides: there it fades away instead
+    near = Image.new("L", im.size, 0)
+    ImageDraw.Draw(near).rectangle((22, 22, im.width - 23, im.height - 23), fill=255)
+    near = near.filter(ImageFilter.GaussianBlur(9))
+    r, g, b, a = im.split()
+    body = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: min(255, max(0, v - 8) * 12))
+    im.putalpha(ImageChops.multiply(a, ImageChops.lighter(near, body)))
+    return im
+
+
 for name, size in (("grass", 1024), ("asphalt", 512), ("gravel", 256)):
     add(name, Image.open(ART / f"ground_{name}.webp").convert("RGB").resize((size, size), Image.LANCZOS))
 add("sky_day", sky_day())
@@ -199,7 +209,8 @@ add("blind_right", blind.transpose(Image.FLIP_LEFT_RIGHT))
 add("garage", garage())
 add("garage_dark", garage(False))
 add("top", backing())
-above, beside = Image.open(ART / "top.png").convert("RGBA"), Image.open(ART / "side.png").convert("RGBA")
+add("top_going", backing(False))
+above, beside = whole_shadow(Image.open(ART / "top.png").convert("RGBA")), Image.open(ART / "side.png").convert("RGBA")
 add("truck_above", above.rotate(-90, expand=True).resize((500, 224), Image.LANCZOS))  # its nose to the right
 add("truck_small", above.resize((104, 232), Image.LANCZOS))
 add("truck_beside", beside.resize((560, 200), Image.LANCZOS))

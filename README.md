@@ -194,6 +194,8 @@ With "enable sunnypilot" off on the comma, a simple screen takes the place of ev
 limit, the time, temperatures and gas, with the cats on the clock. It has no keys for A-ICBM, and its
 brightness is always on Auto, whatever was set. Low tires and open doors are still told, with an OK
 button. More brings the normal screens until the truck is turned off, with a Simple key to go back.
+Reverse looks as it always does, with the time in place of the keys. Below about 12 mph, when the rear sensors see
+someone close behind, they take the place of the clock until nobody is there (`Behind::drawPlain`).
 A-ICBM's own `control.dashcam` says which it is; until it has, and from one that doesn't say, it's the normal screens.
 
 BluePilot's own alerts show too (`alerts`), and as there is no speaker, the more serious ones take more room. Small ones

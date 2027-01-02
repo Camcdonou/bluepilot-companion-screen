@@ -18,8 +18,9 @@ void drawView(Canvas& c, int view, const Drive& d, const History& h, const Look&
 void drawCat(Canvas& c, const char* name, int x, int y, int rail, float t);  // comes up from behind the rail; t: seconds since it began to
 // The whole strip while sunnypilot is off: no keys, nothing to set. cats: seconds since it came in sight.
 void drawSimple(Canvas& c, const Drive& d, const History& h, float cats);
+constexpr Rgb PLAINLY{27, 38, 31};  // its boxes: the green of the keys, darker
 std::string clockText(const Truck& t);  // 5:42, or a dash
-constexpr Box MORE{1364, 176, 92, 40, 12}, GOT_IT{1090, 232, 150, 56, 14};  // its only buttons, the second under a warning
+constexpr Box MORE{1364, 164, 108, 148, 30}, GOT_IT{1090, 224, 170, 64, 24};  // its only buttons, the second under a warning
 void drawLooking(Canvas& c, const Drive& d, const Health& health, float cats);  // instead of the road, until the comma is there
 class Reversing {  // instead of any view while the truck is in reverse
  public:
@@ -37,11 +38,13 @@ class Behind {
   float lift() const { return on; }            // 0 to 1: how far the truck has moved up the road to make room
   void drawBands(Canvas& c, float foot) const;  // foot: where its rear wheels stand
   void drawCard(Canvas& c, float alpha);
+  void drawPlain(Canvas& c, float alpha);       // the same at full size, on the simple screen, where the clock is
   static constexpr Box CARD{1236, 8, 232, 134, 14};  // as wide as the speed limit and the target below it
  private:
   float held[4] = {}, seen = 0, on = 0, clock = 0;  // held: seconds that a sensor's last word still counts, as they drop out for a moment
   int near[4] = {15, 15, 15, 15}, small[4] = {};     // small: what the card was last drawn for
   struct Side { float near = 15, on = 0; } side[2];  // left and right, smoothly
-  Canvas full{1480, 320}, card{232, 134};
+  Canvas full{1480, 320}, card{232, 134}, plain{440, 304};
+  int large[4] = {};         // what that one was last drawn for
 };
 void viewDots(Canvas& c, int view, bool drove = false);
