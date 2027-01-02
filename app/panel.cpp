@@ -7,13 +7,22 @@
 
 #include "road.h"
 
-static const float STEP = 89.6f, KEY_W = 82, HALF = 158;  // a key every 89.6 columns, in two rows
-enum Key { MINUS, NUMBER, PLUS, AUTO, PAUSE, FIRST, MENU = FIRST + 4, KEYS_ };
+// Left: minus and plus with what is set between them, over the bar with the four amounts. Right: three keys.
+enum Key { MINUS, NUMBER, PLUS, AUTO, PAUSE, MENU, BAR, KEYS_ };
+static const Box BOXES[KEYS_] = {{8, 8, 96, 172, 26}, {104, 8, 148, 172, 0}, {252, 8, 96, 172, 26}, {356, 8, 92, 96, 26}, {356, 112, 92, 96, 26}, {356, 216, 92, 96, 26}, {8, 188, 340, 124, 30}};
+static const float SPOTS[4] = {55, 137, 219, 301};  // the middles of the four
 
-static int keyAt(float x, float y) {
+static int keyAt(float x, float y) {  // no gaps: a finger between two gets the nearest
   if (x < 0 || x >= KEYS) return -1;
-  return (y < HALF ? 0 : FIRST) + std::min(4, (int)((x - 4) / STEP));
+  if (x >= 352) return y < 108 ? AUTO : y < 212 ? PAUSE : MENU;
+  return y >= 184 ? BAR : x < 112 ? MINUS : x < 244 ? NUMBER : PLUS;
 }
+static const int SLOWEST = Drive::SLOWEST, SPEEDS = (Drive::FASTEST - SLOWEST) / 5 + 1;
+static const float GAP = 76, MIDDLE_ = 178;  // the strip of speeds: one every 76 columns, so that the next ones peek in
+static const float LOOKING_ = 6;  // seconds that it stays where it was swiped to
+static const float FIRST_ = 1, LAST_ = SPEEDS - 2;  // what can be in the middle: at either end no more than one place is empty
+static int speedAt(int i) { return SLOWEST + i * 5; }
+static int spotAt(float x) { return std::clamp((int)lroundf((x - SPOTS[0]) / (SPOTS[1] - SPOTS[0])), 0, 3); }
 
 static const float SPAN = WIDE - KEYS;
 static const int TILES = 580, UNDER_TABS = 58;  // the part of the settings that moves
@@ -69,9 +78,8 @@ void Panel::down(float x, float y) {
   held = keyAt(x, y);
   press = {};
   press.x = x; press.y = y;
-  if (held >= 0 && held != NUMBER) {
-    const bool low = held >= FIRST;
-    press.box = {8 + (low ? held - FIRST : held) * STEP, low ? HALF + 4 : 8, KEY_W, low ? 150 : HALF - 12, 16};
+  if (held >= 0 && held != NUMBER && held != BAR) {
+    press.box = BOXES[held];
     press.on = press.down = true;
   } else if (held < 0 && open) press.on = press.down = settings.buttonAt((int)lroundf(sets.at), x, y, press.box);
   press.asking = settings.asking();
@@ -86,7 +94,6 @@ void Panel::down(float x, float y) {
     scrollSpeed = 0;  // a finger stops the list
     return;
   }
-  static const char* const names[] = {"\u2212", "", "+", "AUTO", "Pause"};
   switch (held) {
     case MINUS: drive.plus(-1); break;
     case PLUS: drive.plus(1); break;
@@ -95,16 +102,31 @@ void Panel::down(float x, float y) {
     case MENU:
       open = !open;
       return;
-    case NUMBER: return;
-    default: drive.pick(held - FIRST);
+    case BAR:
+      if (!drive.automatic) {
+        strip.held = true; strip.moved = false; strip.speed = 0;
+        strip.from = strip.last = x; strip.fromAt = strip.at; strip.lastMoved = clock;
+        return;
+      }
+      // chosen when the finger lets go, so that sliding past one doesn't ask for it
+      bar.held = true; bar.moved = false; bar.automatic = drive.automatic;
+      bar.grab = bar.full > 0.5f && fabsf(x - bar.at) < 41 ? x - bar.at : 0;
+      bar.from = x; bar.to = bar.grab ? bar.at : SPOTS[spotAt(x)]; bar.over = spotAt(bar.to);
+      return;
+    default: return;
   }
+  static const char* const names[] = {"\u2212", "", "+", "AUTO", "Pause"};
+  pressed(held, names[held]);
+}
+
+void Panel::pressed(int key, const char* name) {
   if (drive.mode == Drive::LIVE) {
-    if (held == PAUSE) orders.ask(Orders::PAUSE, drive.paused);
-    else if (held == AUTO) orders.ask(Orders::AUTO, drive.automatic);
-    else if (drive.automatic) { orders.ask(Orders::OFFSET, drive.offset, held >= FIRST); preset.tapped(drive); }
-    else orders.ask(Orders::SPEED, drive.set, held >= FIRST);
+    if (key == PAUSE) orders.ask(Orders::PAUSE, drive.paused);
+    else if (key == AUTO) orders.ask(Orders::AUTO, drive.automatic);
+    else if (drive.automatic) { orders.ask(Orders::OFFSET, drive.offset, key == BAR); preset.tapped(drive); }
+    else orders.ask(Orders::SPEED, drive.set, key == BAR);
   }
-  if (held != PAUSE) history.pressed(drive, held < FIRST ? names[held] : "Shortcut");
+  if (key != PAUSE) history.pressed(drive, name);
 }
 
 void Panel::talk(Link& link, float dt) {
@@ -157,11 +179,27 @@ const char* Panel::cannot(int key) const {
   if (drive.off) return "A-ICBM is turned off";
   if (key == PAUSE || key == AUTO) return nullptr;
   if (drive.paused) return "A-ICBM is paused: tap PAUSED to go on";
-  if (!drive.automatic && !drive.set && key < FIRST) return "Set a cruise speed first";
+  if (!drive.automatic && !drive.set && key != BAR) return "Set a cruise speed first";
   return nullptr;
 }
 
 void Panel::move(float x, float y) {
+  if (strip.held) {
+    if (!strip.moved && fabsf(x - strip.from) < 12) return;  // a tap may slip a little
+    if (!strip.moved) { strip.moved = true; strip.from = strip.last = x; strip.lastMoved = clock; }
+    touched = clock;
+    strip.at = strip.fromAt - (x - strip.from) / GAP;
+    if (strip.at < FIRST_) strip.at = FIRST_ + (strip.at - FIRST_) * 0.35f;
+    if (strip.at > LAST_) strip.at = LAST_ + (strip.at - LAST_) * 0.35f;
+    if (const float dt = clock - strip.lastMoved; dt > 0.004f) { strip.speed += (-(x - strip.last) / GAP / dt - strip.speed) * 0.6f; strip.last = x; strip.lastMoved = clock; }
+    return;
+  }
+  if (bar.held) {
+    if (!bar.moved && fabsf(x - bar.from) < 8) return;  // a tap may slip a little
+    bar.moved = true; touched = clock;
+    bar.to = std::clamp(x - bar.grab, SPOTS[0], SPOTS[3]); bar.over = spotAt(bar.to);
+    return;
+  }
   if (!finger || (open && settings.asking())) return;
   if (open && settings.listing((int)lroundf(sets.at))) { swipe = x - fromX; if (fabsf(swipe) > 14) press.on = false; return; }  // a list turns its own sheets
   const bool list = !open && view() == WHY;
@@ -199,6 +237,27 @@ void Panel::up() {
     return;
   }
   held = -1; touched = clock; press.down = false;
+  if (strip.held) {
+    strip.held = false; strip.let = clock;
+    if (strip.moved) {  // only looking
+      if (clock - strip.lastMoved > 0.12f) strip.speed = 0;
+      strip.goal = std::clamp(roundf(strip.at + strip.speed * 0.13f), FIRST_, LAST_);
+      return;
+    }
+    strip.goal = std::clamp(roundf(strip.at), FIRST_, LAST_);
+    const int i = (int)lroundf(strip.fromAt + (strip.from - MIDDLE_) / GAP);  // the one that was under the finger when it landed
+    if (const char* no = cannot(BAR)) { told(no); return; }
+    if (drive.automatic || i < 0 || i >= SPEEDS) return;
+    drive.set = speedAt(i); pressed(BAR, "Shortcut");
+    return;
+  }
+  if (bar.held) {
+    bar.held = false;
+    if (const char* no = cannot(BAR)) { told(no); return; }
+    if (drive.automatic != bar.automatic) return;  // the four numbers mean something else now
+    drive.pick(bar.over); pressed(BAR, "Shortcut");
+    return;
+  }
   if (!finger) return;
   finger = false;
   Slider& s = open ? sets : way == UPDOWN ? rows : views;
@@ -254,67 +313,168 @@ int Panel::flagKey() const {  // while A-ICBM is paused this key has to start it
 }
 
 static void flagIcon(Canvas& c, float x, float y, Rgb k) {
-  c.box(x - 15, y - 22, 5, 46, 2, k);
-  const float cloth[4][2] = {{x - 10, y - 20}, {x + 18, y - 20}, {x + 18, y + 4}, {x - 10, y + 4}};
+  c.box(x - 14, y - 20, 5, 40, 2, k);
+  const float cloth[4][2] = {{x - 9, y - 18}, {x + 16, y - 18}, {x + 16, y + 3}, {x - 9, y + 3}};
   c.quad(cloth, k);
 }
 
-void Panel::drawKeys(Canvas& c, bool onlyMenu) {
-  if (onlyMenu) c.box(8 + 4 * STEP - 2, HALF + 2, KEY_W + 4, 154, 0, BLACK); else c.fill(0, KEYS, BLACK);
+// The bubble goes to what is set, or along with the finger.
+bool Panel::slideBar(float dt) {
+  if (bar.held && (cannot(BAR) || !drive.numbers() || drive.automatic != bar.automatic || alerts.now().level == Drive::Alert::ALL)) bar.held = false;  // what it was about is gone
+  if (!drive.automatic) { bar.at = -1; return rollStrip(dt); }
+  strip.near = -1; strip.held = false;
+  const Bar was = bar;
+  int v[4]; drive.shortcuts(v);
+  const int is = drive.offset, on = drive.numbers() ? drive.chosen() : -1;
+  float to = bar.to;
+  if (!bar.held) {
+    bar.over = -1;
+    to = on >= 0 ? SPOTS[on] : is <= v[0] ? SPOTS[0] : SPOTS[3];
+    if (on < 0) for (int i = 0; i < 3; i++) if (is > v[i] && is < v[i + 1]) to = SPOTS[i] + (SPOTS[i + 1] - SPOTS[i]) * (is - v[i]) / (v[i + 1] - v[i]);
+  }
+  if (bar.at < 0 || !drive.numbers()) { bar.at = to; bar.speed = 0; }
+  const float pull = bar.held ? 1600 : 520, brake = bar.held ? 80 : 36;
+  for (int i = 0; i < 4; i++) { bar.speed += ((to - bar.at) * pull - bar.speed * brake) * dt / 4; bar.at += bar.speed * dt / 4; }
+  if (fabsf(to - bar.at) < 0.2f && fabsf(bar.speed) < 4) { bar.at = to; bar.speed = 0; }
+  const auto ease = [&](float& x, float goal) { x += (goal - x) * (1 - expf(-dt * 18)); if (fabsf(goal - x) < 0.01f) x = goal; };
+  ease(bar.full, bar.held || on >= 0); ease(bar.lift, bar.held);
+  return bar.at != was.at || bar.full != was.full || bar.lift != was.lift || bar.over != was.over;
+}
+
+bool Panel::rollStrip(float dt) {
+  const Strip was = strip;
+  const bool known = drive.numbers();
+  if (strip.held && (cannot(BAR) || !known || alerts.now().level == Drive::Alert::ALL)) strip.held = false;
+  const float now = std::clamp((drive.mph - SLOWEST) / 5, 0.0f, SPEEDS - 1.0f), end = SPEEDS - 1;
+  const bool first = strip.near < 0;
+  if (!strip.held && (strip.near < 0 || fabsf(now - strip.near) > 0.7f)) strip.near = (int)lroundf(now);  // doesn't flutter between two, nor change under a finger
+  const float set = std::clamp((drive.set - SLOWEST) / 5.0f, 0.0f, end);
+  const float home = std::clamp((float)strip.near, FIRST_, LAST_);
+  if (first) { strip.at = strip.goal = home; strip.speed = 0; strip.set = set; strip.setSpeed = 0; strip.let = -99; strip.full = drive.set % 5 == 0; }
+  if (!strip.held) {
+    if (clock - strip.let > LOOKING_) strip.goal = home;
+    for (int i = 0; i < 4; i++) { strip.speed += ((strip.goal - strip.at) * 180 - strip.speed * 27) * dt / 4; strip.at += strip.speed * dt / 4; }
+    if (fabsf(strip.goal - strip.at) < 0.003f && fabsf(strip.speed) < 0.05f) { strip.at = strip.goal; strip.speed = 0; }
+  }
+  for (int i = 0; i < 4; i++) { strip.setSpeed += ((set - strip.set) * 520 - strip.setSpeed * 36) * dt / 4; strip.set += strip.setSpeed * dt / 4; }
+  if (fabsf(set - strip.set) < 0.003f && fabsf(strip.setSpeed) < 0.05f) { strip.set = set; strip.setSpeed = 0; }
+  const float full = drive.set % 5 == 0;
+  strip.full += (full - strip.full) * (1 - expf(-dt * 18)); if (fabsf(full - strip.full) < 0.01f) strip.full = full;
+  return strip.at != was.at || strip.set != was.set || strip.full != was.full || strip.near != was.near;
+}
+
+// The bar with the speeds on it. They fade at both ends, where there are more.
+void Panel::drawStrip(Canvas& c) {
+  const Box& b = BOXES[BAR];
+  const int ax = (int)b.x, bx = (int)(b.x + b.w), ay = (int)b.y, by = (int)(b.y + b.h);
+  const int was0 = c.x0, was1 = c.x1;
+  c.x0 = ax; c.x1 = bx;
+  c.box(b.x, b.y, b.w, b.h, 0, KEY);
+  const auto X = [&](float i) { return MIDDLE_ + (i - strip.at) * GAP; };
+  c.box(X((float)strip.near) - 36, 198, 72, 104, 20, {58, 80, 65});  // what it suggests: how fast it goes now
+  if (drive.set > 0) {
+    const float k = strip.full, w = 36 + 36 * k, h = 9 + 95 * k;
+    c.box(X(strip.set) - w / 2, 293.5f - 43.5f * k - h / 2, w, h, 4.5f + 15.5f * k, YOURS);
+  }
+  for (int i = 0; i < SPEEDS; i++) {
+    const float x = X((float)i);
+    if (x < ax - 30 || x > bx + 30) continue;
+    char n[8]; snprintf(n, sizeof n, "%d", speedAt(i));
+    c.text(x, 250, n, 36, drive.set > 0 && strip.full > 0.6f && fabsf(i - strip.set) < 0.4f ? Rgb{12, 22, 16} : WHITE);
+  }
+  c.x0 = was0; c.x1 = was1;
+  const uint32_t key = pack(KEY);
+  for (int i = 0; i < 52; i++) {
+    const float k = 1 - i / 52.0f;
+    const uint32_t a = (uint32_t)(256 * k * k * (3 - 2 * k));
+    for (const int x : {ax + i, bx - 1 - i}) { uint32_t* p = c.column(x); for (int y = ay; y < by; y++) p[y] = over(p[y], key, a); }
+  }
+  for (int i = 0; i < (int)b.r; i++) for (int j = 0; j < (int)b.r; j++) {  // its round corners
+    const float dx = b.r - i - 0.5f, dy = b.r - j - 0.5f, in = std::clamp(b.r - sqrtf(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
+    if (in >= 1) continue;
+    for (const int x : {ax + i, bx - 1 - i}) for (const int y : {ay + j, by - 1 - j}) c.column(x)[y] = over(0, c.column(x)[y], (uint32_t)(in * 256));
+  }
+}
+
+void Panel::sleepy(Canvas& c, int x0, int x1, int y0, int y1) {
+  if (drive.mode == Drive::DEMO || (drive.mode == Drive::LIVE && pin == Link::RIGHT && !drive.off && drive.sunny)) return;
+  const uint32_t left = drive.mode == Drive::LIVE ? 150 : 90;
+  for (int x = x0; x < x1; x++) { uint32_t* p = c.column(x); for (int y = y0; y < y1; y++) p[y] = over(0, p[y], left); }
+}
+
+void Panel::drawAmount(Canvas& c) {
   char t[24], n[16];
   const bool known = drive.numbers();
-  const Rgb tone = drive.automatic ? TEAL : BLUE;
-  const auto key = [&](int k, Rgb face, float line = 0, Rgb edge = WHITE) {
-    const bool low = k >= FIRST;
-    const float x = 8 + (low ? k - FIRST : k) * STEP, y = low ? HALF + 4 : 8, h = low ? 150 : HALF - 12;
-    c.box(x, y, KEY_W, h, 16, face, 1, line, edge, k == MINUS ? 't' : k == FIRST ? 'b' : 0);
-    return x + KEY_W / 2;
+  int v[4]; drive.shortcuts(v);
+  const bool choosing = drive.automatic && bar.held && bar.over >= 0;
+  const Box& num = BOXES[NUMBER];
+  c.box(num.x, num.y, num.w, num.h, 0, BLACK);
+  const float mid = num.x + num.w / 2;
+  if (!known) c.text(mid, 88, "\u2013", 70, EDGE);
+  else {
+    const int is = choosing ? v[bar.over] : drive.automatic ? drive.offset : drive.set;
+    if (drive.automatic) signedText(is, n); else if (is > 0) snprintf(n, sizeof n, "%d", is); else snprintf(n, sizeof n, "\u2013");
+    c.text(mid, 74, n, 76, drive.automatic ? ACCENT : WHITE);
+    const bool wait = orders.busy() && !choosing;
+    if (wait) snprintf(t, sizeof t, "sending\u2026"); else if (!drive.automatic) snprintf(t, sizeof t, "my speed"); else if (drive.limit > 0) snprintf(t, sizeof t, "over %.0f", drive.limit); else snprintf(t, sizeof t, "no limit");
+    c.text(mid, 136, t, 21, wait ? AMBER : WHITE, false);
+  }
+  const Box& b = BOXES[BAR];
+  c.box(b.x, b.y - 4, b.w, b.h + 8, 0, BLACK);
+  if (known && !drive.automatic) drawStrip(c);
+  else {
+    c.box(b.x, b.y, b.w, b.h, b.r, KEY);
+    if (known) {
+      const float k = bar.full, fast = std::min(0.10f, fabsf(bar.speed) / 9000), grow = 1 + 0.03f * bar.lift;
+      const float w = (36 + 46 * k) * (grow + fast * k), h = (9 + 103 * k) * (grow - 0.6f * fast * k);
+      const float x = std::clamp(bar.at, SPOTS[0] - 3, SPOTS[3] + 3), y = 293.5f + (250 - 293.5f) * k;
+      c.box(x - w / 2, y - h / 2, w, h, 4.5f + 19.5f * k, ACCENT);
+    }
+    for (int i = 0; i < 4; i++) {
+      if (!known) snprintf(n, sizeof n, "\u2013"); else signedText(v[i], n);
+      const bool on = known && bar.full > 0.6f && fabsf(SPOTS[i] - bar.at) < 30;
+      c.text(SPOTS[i], 250, n, 36, on ? Rgb{6, 28, 14} : WHITE);
+    }
+  }
+  sleepy(c, (int)num.x, (int)(num.x + num.w), 0, 184); sleepy(c, 0, 352, 184, TALL);
+}
+
+void Panel::drawKeys(Canvas& c, bool onlyMenu) {
+  const auto key = [&](int k, Rgb face, char corner = 0) {
+    const Box& b = BOXES[k];
+    c.box(b.x, b.y, b.w, b.h, b.r, face, 1, 0, WHITE, corner);
+    return b.x + b.w / 2;
   };
   float x = 0;
   if (!onlyMenu) {
+    c.fill(0, KEYS, BLACK);
     for (const int k : {MINUS, PLUS}) {
-      x = key(k, KEY);
-      c.box(x - 22, 76, 44, 10, 5, WHITE);
-      if (k == PLUS) c.box(x - 5, 59, 10, 44, 5, WHITE);
+      x = key(k, KEY, k == MINUS ? 't' : 0);
+      c.box(x - 21, 89.5f, 42, 9, 4.5f, WHITE);
+      if (k == PLUS) c.box(x - 4.5f, 73, 9, 42, 4.5f, WHITE);
     }
-    const float mid = 8 + STEP + KEY_W / 2;
-    if (!known) c.text(mid, 80, "\u2013", 48, EDGE);
-    else if (drive.automatic) {
-      c.text(mid, 66, signedText(drive.offset, n), 48, TEAL);
-      if (drive.limit > 0) snprintf(t, sizeof t, "over %.0f", drive.limit); else snprintf(t, sizeof t, "no limit");
-      c.text(mid, 114, orders.busy() ? "sending\u2026" : t, 17, orders.busy() ? AMBER : WHITE, false);
-    } else {
-      if (drive.set > 0) snprintf(t, sizeof t, "%d", drive.set); else snprintf(t, sizeof t, "\u2013");
-      c.text(mid, 66, t, 48, WHITE); c.text(mid, 114, orders.busy() ? "sending\u2026" : "my speed", 17, orders.busy() ? AMBER : WHITE, false);
-    }
-    // AUTO is lit when it is on and dark when it is off
-    const bool lit = known && drive.automatic;
-    x = lit ? key(AUTO, TEAL) : key(AUTO, {12, 16, 22}, 3, EDGE);
-    c.text(x, 68, "AUTO", 26, lit ? BLACK : Rgb{170, 180, 192});
-    c.box(x - 23, 100, 46, 10, 5, lit ? BLACK : Rgb{46, 54, 64});
-    if (!drive.sunny) { x = key(PAUSE, {228, 234, 240}); c.text(x, 68, "Simple", 23, BLACK); c.text(x, 104, "screen", 17, BLACK, false); }
-    else if (drive.paused) { x = key(PAUSE, RED); c.text(x, 64, "PAUSED", 19, WHITE); c.text(x, 104, "tap to go", 16, WHITE, false); }
-    else if (const int f = flagKey(); f > 0) {
-      x = key(PAUSE, AMBER); flagIcon(c, x, 60, BLACK); c.text(x, 104, "Saving", 20, BLACK);
-      c.box(x - 30, 124, 60, 8, 4, {150, 98, 10}); c.box(x - 30, 124, std::max(8, f * 2 - 2), 8, 4, BLACK);
-    } else if (!f) { x = key(PAUSE, KEY); flagIcon(c, x, 62, WHITE); c.text(x, 116, "Flag", 21, WHITE); }
-    else { x = key(PAUSE, KEY); c.box(x - 17, 42, 11, 42, 3, WHITE); c.box(x + 6, 42, 11, 42, 3, WHITE); c.text(x, 116, "Pause", 21, WHITE); }
-
-    int v[4]; drive.shortcuts(v);
-    const int on = known ? drive.chosen() : -1;
-    for (int i = 0; i < 4; i++) {
-      x = key(FIRST + i, DARK, i == on ? 5 : 2, i == on ? tone : EDGE);
-      if (!known) snprintf(n, sizeof n, "\u2013"); else if (drive.automatic) signedText(v[i], n); else snprintf(n, sizeof n, "%d", v[i]);
-      c.text(x, 237, n, 40, i == on && drive.automatic ? TEAL : Rgb{232, 236, 242});  // blue is too dark to read: white in a blue frame
-    }
+    const bool lit = drive.numbers() && drive.automatic;
+    x = key(AUTO, lit ? ACCENT : KEY); c.text(x, 56, "AUTO", 25, lit ? Rgb{6, 28, 14} : Rgb{150, 166, 154});
+    const int f = flagKey();
+    if (!drive.sunny) { x = key(PAUSE, {228, 234, 240}); c.text(x, 148, "Simple", 21, BLACK); c.text(x, 176, "screen", 17, BLACK, false); }
+    else if (drive.paused) { x = key(PAUSE, RED); c.text(x, 148, "PAUSED", 19, WHITE); c.text(x, 176, "tap to go", 16, WHITE, false); }
+    else if (f > 0) {
+      x = key(PAUSE, AMBER); flagIcon(c, x, 143, BLACK); c.text(x, 176, "Saving", 18, BLACK);
+      c.box(x - 30, 190, 60, 7, 3.5f, {150, 98, 10}); c.box(x - 30, 190, (float)std::max(7, f * 2 - 2), 7, 3.5f, BLACK);
+    } else if (!f) { x = key(PAUSE, KEY); flagIcon(c, x, 148, WHITE); c.text(x, 186, "Flag", 19, WHITE); }
+    else { x = key(PAUSE, KEY); c.box(x - 15, 143, 10, 34, 4, WHITE); c.box(x + 5, 143, 10, 34, 4, WHITE); }
+    sleepy(c, 0, (int)BOXES[NUMBER].x, 0, 184); sleepy(c, (int)BOXES[PLUS].x, 352, 0, 184); sleepy(c, 352, KEYS, 0, 108);
+    if (drive.sunny && (drive.mode != Drive::LIVE || f < 0)) sleepy(c, 352, KEYS, 108, 212);  // but Simple can do something, and Flag
+    drawAmount(c);
   }
+  const Box& m = BOXES[MENU];
+  c.box(m.x, m.y, m.w, m.h, 0, BLACK);
   if (open) {  // the same key takes you back
     x = key(MENU, {228, 234, 240});
-    for (int k = -1; k <= 1; k += 2) c.line(x - 16, 222 - 16 * k, x + 16, 222 + 16 * k, 6, {16, 22, 30});
-    c.text(x, 276, "Close", 21, {16, 22, 30});
+    for (int k = -1; k <= 1; k += 2) c.line(x - 15, 264 - 15 * k, x + 15, 264 + 15 * k, 7, {16, 26, 20});
   } else {
     x = key(MENU, KEY);
-    for (int i = 0; i < 3; i++) c.box(x - 20, 217 + i * 17, 40, 5, 2, WHITE);
+    for (int i = 0; i < 3; i++) c.box(x - 19, 247 + i * 14, 38, 6, 3, WHITE);
   }
 }
 
@@ -329,7 +489,7 @@ static void speedSign(Canvas& c, float x, float y, float limit) {
 
 void Panel::drawNumbers(Canvas& c) {
   char t[40];
-  const Rgb card{10, 14, 18}, tone = drive.why != Drive::STEADY ? AMBER : drive.automatic ? TEAL : WHITE;
+  const Rgb card{10, 14, 18}, tone = drive.why != Drive::STEADY ? AMBER : drive.automatic ? ACCENT : WHITE;
   const float shade = 0.72f - 0.34f * drive.night;
   c.box(464, 150, 136, 146, 14, card, shade);  // as tall as the target on the other side
   const bool known = drive.numbers();
@@ -388,7 +548,7 @@ void Panel::says(Reason& r, const Drive::Alert& a) const {  // BluePilot's words
   if (one.size() > 26) if (const size_t at = one.rfind(' ', 24); at != std::string::npos) { two = one.substr(at + 1) + (two.empty() ? "" : ". " + two); one.resize(at); }
   std::string three;
   if (two.size() > 34) if (const size_t at = two.rfind(' ', 34); at != std::string::npos) { three = two.substr(at + 1); two.resize(at); }
-  r.colour = a.amber ? AMBER : TEAL; r.kind = SAYS; r.urgent = a.amber ? 4 : 2;
+  r.colour = a.amber ? AMBER : ACCENT; r.kind = SAYS; r.urgent = a.amber ? 4 : 2;
   snprintf(r.title, sizeof r.title, "%s", one.c_str()); snprintf(r.one, sizeof r.one, "%s", two.c_str()); snprintf(r.two, sizeof r.two, "%s", three.c_str());
 }
 
@@ -407,7 +567,7 @@ void Panel::news(Reason& r, float dt) {
   const Drive::Alert& a = drive.alert;
   if (a.level == Drive::Alert::CARD && a.amber) { says(r, a); }
   else if (drive.laneTo && !drive.laneBlocked) {
-    r.colour = TEAL; r.kind = LANE_; r.urgent = 4;
+    r.colour = ACCENT; r.kind = LANE_; r.urgent = 4;
     const char* to = drive.laneTo > 0 ? "right" : "left";
     snprintf(r.title, sizeof r.title, "Changing lanes");
     if (drive.laneWaits) { snprintf(r.one, sizeof r.one, "Steer %s to start", to); snprintf(r.two, sizeof r.two, "Once it's safe"); } else snprintf(r.one, sizeof r.one, "Moving %s", to);
@@ -453,17 +613,17 @@ void Panel::news(Reason& r, float dt) {
     snprintf(r.title, sizeof r.title, "Slowing for the road");
     snprintf(r.one, sizeof r.one, "The model wants %.0f", drive.target); snprintf(r.two, sizeof r.two, "Back to %.0f after it", want);
   } else if (drive.bendMph && drive.bendIn > 15 && drive.mph > drive.bendMph + 4) {  // further than the camera can see
-    r.colour = TEAL; r.kind = SHARP; r.urgent = 1;
+    r.colour = ACCENT; r.kind = SHARP; r.urgent = 1;
     snprintf(r.title, sizeof r.title, "Sharp %s coming", drive.bendRight ? "right" : "left");
     snprintf(r.one, sizeof r.one, "In %.0f ft", roundf(drive.bendIn * 3.28084f / 100) * 100); snprintf(r.two, sizeof r.two, "Good for about %d", drive.bendMph);
   } else if (drive.nextLimit && drive.nextLimitIn > 15 && drive.nextLimitIn < 400) {
-    char n[16]; r.colour = TEAL; r.kind = NEXT; r.urgent = 1;
+    char n[16]; r.colour = ACCENT; r.kind = NEXT; r.urgent = 1;
     snprintf(r.title, sizeof r.title, "%d ahead", drive.nextLimit);
     snprintf(r.one, sizeof r.one, "In %.0f ft", roundf(drive.nextLimitIn * 3.28084f / 100) * 100);
     if (drive.automatic && drive.offset) snprintf(r.two, sizeof r.two, "%d with your %s", drive.nextLimit + drive.offset, signedText(drive.offset, n)); else snprintf(r.two, sizeof r.two, "It's %.0f now", drive.limit);
     if (!drive.limit) snprintf(r.two, sizeof r.two, "The next speed limit");
   } else if (limitNew > 0 && drive.engaged) {
-    char n[16]; r.colour = TEAL; r.kind = LIMIT; r.urgent = 1;
+    char n[16]; r.colour = ACCENT; r.kind = LIMIT; r.urgent = 1;
     snprintf(r.title, sizeof r.title, "Speed limit %.0f", drive.limit);
     if (!drive.automatic) { snprintf(r.one, sizeof r.one, "AUTO is off"); snprintf(r.two, sizeof r.two, "Staying at your %d", drive.set); }
     else {
@@ -517,9 +677,9 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
   const Truck& t = drive.truck;
   const bool calm = !drive.laneTo;  // a lane change is enough to look at
   if (calm && std::isfinite(t.outside)) { char s[16]; snprintf(s, sizeof s, "%d\u00b0F", (int)lroundf(t.outside)); chip(s, t.outside <= 37 ? Rgb{70, 200, 255} : WHITE); }
-  if (calm && !t.mode.empty()) chip(t.mode, t.mode == "Eco" ? GREEN : WHITE);
+  if (calm && !t.mode.empty()) chip(t.mode, t.mode == "Eco" ? TEAL : WHITE);
   if (const Drive::Power runs = drive.power(); calm && runs != Drive::UNKNOWN && std::isfinite(t.wheelKw)) {  // how hard it works, up; and what it wins back, down
-    const Rgb k = runs == Drive::GAS ? Rgb{255, 140, 66} : runs == Drive::CHARGING ? Rgb{70, 200, 255} : GREEN;
+    const Rgb k = runs == Drive::GAS ? Rgb{255, 140, 66} : runs == Drive::CHARGING ? Rgb{70, 200, 255} : TEAL;
     c.box(608, 150, 58, 146, 14, {10, 14, 18}, 0.72f - 0.34f * drive.night);
     c.box(630, 164, 14, 96, 7, {60, 72, 84});
     const float tall = std::clamp(t.wheelKw, -33.0f, 61.0f);  // a pixel for each kW
@@ -665,7 +825,7 @@ void Panel::drawPress(Canvas& c, float dt) {
 
 // The glass rounds the picture on the right; this does the same where it meets the keys.
 static void roundLeft(Canvas& c) {
-  const float r = 34;  // as the two rounded keys on the far left
+  const float r = 34;  // as the glass on the other side
   for (int x = 0; x < (int)r; x++) {
     uint32_t* p = c.column(KEYS + x);
     for (int y = 0; y < (int)r; y++) {
@@ -700,7 +860,7 @@ void Panel::draw(Canvas& c, float dt, const Health& health) {
     plain = !plain;
     plainCats = 0; plainAge = 1e9f;
     open = finger = dragging = false; raised = rising = 0; settings.forget();  // what was open belongs to the other
-    press.on = false; held = -1;
+    press.on = false; held = -1; bar.held = strip.held = false;
   }
   settings.flags.step(drive, dt);
   if (drive.mode == Drive::DEMO) settings.machine = Machine(); else settings.machine.step(dt);
@@ -831,6 +991,7 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
     const float a = std::min(1.0f, note / 0.4f), w = Canvas::width(noteText.c_str(), 19, false) + 48;
     c.box(967 - w / 2, 252, w, 48, 12, {10, 14, 18}, 0.92f * a, 2, EDGE); c.text(967, 276, noteText.c_str(), 19, WHITE, false, MIDDLE, a);
   }
+  const bool slid = slideBar(std::min(dt, 0.05f));
   const int now[12] = {drive.automatic, drive.offset, drive.set, drive.paused, (int)drive.limit * Drive::ZONES + drive.zone(), drive.mode, drive.chosen(), orders.busy(), pin == Link::RIGHT && !drive.off && drive.sunny, drive.sunny, flagKey(), open};
   if (memcmp(now, drawn, sizeof now)) {
     const bool swap = now[11] != drawn[11] || (now[10] < 0) != (drawn[10] < 0) || (now[10] > 0) != (drawn[10] > 0) || now[9] != drawn[9] || now[0] != drawn[0] || now[3] != drawn[3];  // a key that turns into another
@@ -838,14 +999,8 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
     memcpy(drawn, now, sizeof now);
     if (swap) { std::copy_n(keys.px.get(), (size_t)KEYS * TALL, keysBefore.px.get()); keyBlend = 0; }
     drawKeys(keys, onlyMenu);
-    if (!onlyMenu && drive.mode != Drive::DEMO && !now[8]) {  // they can't do anything now
-      const uint32_t left = drive.mode == Drive::LIVE ? 150 : 90;
-      for (int x = 0; x < (drive.sunny && (drive.mode != Drive::LIVE || now[10] < 0) ? KEYS : (int)(8 + 4 * STEP - 4)); x++) {  // but Simple can, and Flag
-        uint32_t* p = keys.column(x);
-        for (int y = 0; y < (x > 8 + 4 * STEP - 4 ? (int)HALF : TALL); y++) p[y] = over(0, p[y], left);
-      }
-    }
-  }
+    if (onlyMenu && slid) drawAmount(keys);
+  } else if (slid) drawAmount(keys);
   if (keyBlend < 1) { const uint32_t k = (uint32_t)(keyBlend * 256); for (size_t i = 0; i < (size_t)KEYS * TALL; i++) c.px[i] = keysBefore.px[i] == keys.px[i] ? keys.px[i] : over(keysBefore.px[i], keys.px[i], k); }
   else std::copy_n(keys.px.get(), (size_t)KEYS * TALL, c.px.get());
   roundLeft(c);

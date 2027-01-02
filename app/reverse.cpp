@@ -53,7 +53,7 @@ static void drawPath(Canvas& c, float steer) {
     }
     for (; row < 320; row++) edge[s][row] = turn > 0 ? -1e4f : 1e4f;  // it has turned away before the screen ends
   }
-  const uint32_t teal = pack(TEAL);
+  const uint32_t teal = pack(ACCENT);
   for (int y = TAIL + 2; y < 320; y++) {
     const int a = std::max(c.x0, (int)lroundf(edge[0][y])), b = std::min(c.x1, (int)lroundf(edge[1][y]));
     for (int x = a; x < b; x++) { uint32_t& p = c.column(x)[y]; p = over(p, teal, 36); }
@@ -61,7 +61,7 @@ static void drawPath(Canvas& c, float steer) {
   for (const auto& e : edge) {
     for (int y = TAIL + 2; y + 4 < 324; y += 4) {
       const int to = std::min(319, y + 4);
-      if (fabsf(e[y]) < 5000 && fabsf(e[to]) < 5000) c.line(e[y], y, e[to], to, 4, TEAL);
+      if (fabsf(e[y]) < 5000 && fabsf(e[to]) < 5000) c.line(e[y], y, e[to], to, 4, ACCENT);
     }
   }
 }
@@ -155,7 +155,7 @@ void Reversing::draw(Canvas& c, const Drive& d) const {
   c.text(594, 38, "Reverse", 23, {156, 163, 175}, false, LEFT);
 
   // one thing to say, the most urgent
-  const char* title = "Nothing close"; char say[48] = "All 4 sensors see nothing"; Rgb tone = TEAL;
+  const char* title = "Nothing close"; char say[48] = "All 4 sensors see nothing"; Rgb tone = ACCENT;
   const bool crossing = d.crossLeft || d.crossRight;
   if (!d.sensed && !crossing) { title = "No sensors"; snprintf(say, sizeof say, "The truck isn't sending them"); tone = SOFT; }
   if (d.sensed && close < 15 && (close <= 3 || !crossing)) {

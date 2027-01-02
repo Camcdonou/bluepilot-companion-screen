@@ -52,7 +52,7 @@ static void drawGas(Canvas& c, float gas) {
   const char* const says = !std::isfinite(gas) ? DASH : gas < 10 ? "Fill up soon" : gas < 25 ? "Getting low" : gas < 40 ? "Under half" : gas < 60 ? "About half" : gas < 95 ? "Plenty left" : "Full";
   words(c, 1044, 240, says, 42, gas < 25 ? AMBER : WHITE);
   c.box(1044, 278, 408, 16, 8, TRACK);
-  if (gas > 0) c.box(1044, 278, std::max(16.0f, 4.08f * std::min(gas, 100.0f)), 16, 8, gas < 25 ? AMBER : TEAL);
+  if (gas > 0) c.box(1044, 278, std::max(16.0f, 4.08f * std::min(gas, 100.0f)), 16, 8, gas < 25 ? AMBER : ACCENT);
   c.box(MORE.x, MORE.y, MORE.w, MORE.h, MORE.r, {26, 34, 44}); c.text(MORE.x + MORE.w / 2, MORE.y + MORE.h / 2, "More", 19, FAINT);
 }
 

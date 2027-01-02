@@ -47,6 +47,7 @@ struct Drive {
   bool sunny = true;             // sunnypilot is on, as far as is known; kept while the comma is away
   int offsetSaid = 0;            // the amount by A-ICBM's last word; `offset` can already be what was just asked for
   int preset = -1;               // which of the four amounts it is meant to be, whatever the limit; -1: one set by hand
+  static constexpr int SLOWEST = 15, FASTEST = 85;  // that A-ICBM takes, in mph
   int offset = 0, set = 0;       // over the limit with AUTO on; my own speed with it off, 0: none yet
   float target = 0;              // what A-ICBM asks for, mph; 0: nothing
   enum Why { STEADY, CURVE, CAR, MODEL_SLOWS } why = STEADY;
@@ -104,7 +105,7 @@ struct Drive {
   static int amount(int zone, int preset);
   int zone() const;              // by the limit A-ICBM adds it to
   int presetOf(int amount) const;  // on this road, or -1
-  void shortcuts(int (&v)[4]) const;
+  void shortcuts(int (&v)[4]) const;  // the four amounts over the limit
   int chosen() const;            // which shortcut is on, or -1
 
   void plus(int by);

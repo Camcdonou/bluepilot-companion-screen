@@ -66,7 +66,7 @@ static void drawGround(Canvas& c, const Drive& d, const Way& way, int x0, const 
   static Row rows[400];
   const float n = d.night;
   const float haze[3] = {176 - 164 * n, 192 - 158 * n, 202 - 156 * n};
-  const Rgb calm = d.automatic ? TEAL : BLUE;
+  const Rgb calm = d.automatic ? ACCENT : YOURS;
   const float slowFrom = d.why == Drive::CURVE ? std::max(0.0f, (std::isfinite(d.curveIn) ? d.curveIn * d.mph * 0.447f : 0) - 25) : d.why != Drive::STEADY ? 0 : 1e9f;
   const float ribbonEnd = d.lead > 0 ? std::min(95.0f, shown(d.lead) - 1) : 95;
   for (int y = HORIZON + 1; y < c.h; y++) {

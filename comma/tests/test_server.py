@@ -52,11 +52,13 @@ class TestControlGateAndHttp(unittest.TestCase):
         self.assertIn("seq", out)
         written = json.loads(self.ctrl_path.read_text(encoding="utf-8"))
         self.assertEqual(written["cruise_mph"], 72)
+        code, _ = gate.handle(b'{"pin":"1234","cruise_mph":15}')  # the slowest that the truck takes
+        self.assertEqual(code, 202)
         self.assertEqual(written["seq"], out["seq"])
 
         # Out of range / bool / float rejected with 400
         for bad in (
-            b'{"pin":"1234","cruise_mph":19}',
+            b'{"pin":"1234","cruise_mph":14}',
             b'{"pin":"1234","cruise_mph":86}',
             b'{"pin":"1234","cruise_mph":true}',
             b'{"pin":"1234","cruise_mph":72.5}',
@@ -64,7 +66,7 @@ class TestControlGateAndHttp(unittest.TestCase):
         ):
             code, out = gate.handle(bad)
             self.assertEqual(code, 400, f"expected 400 for {bad!r}, got {code} {out}")
-            self.assertIn("20-85", out["error"])
+            self.assertIn("15-85", out["error"])
 
         # Valid autospeed_offset_mph (-5..15)
         code, out = gate.handle(b'{"pin":"1234","autospeed_offset_mph":10}')

@@ -149,7 +149,7 @@ void Settings::drawComma(Canvas& c, int page) {
       c.box(b.x, b.y, b.w, b.h, b.r, PANEL, 1, 2, {70, 84, 102});
       const bool left = n == BACK || p.sheet + 1 == sheets(page);  // the last sheet goes round to the first
       const float x = mid + (left ? -44 : 42), y = b.y + 42, s = left ? 1 : -1;
-      c.line(x + s * 5, y - 11, x - s * 5, y, 4.5f, TEAL); c.line(x - s * 5, y, x + s * 5, y + 11, 4.5f, TEAL);
+      c.line(x + s * 5, y - 11, x - s * 5, y, 4.5f, ACCENT); c.line(x - s * 5, y, x + s * 5, y + 11, 4.5f, ACCENT);
       c.text(mid + (left ? 10 : -10), y, n == BACK ? "Back" : left ? "First" : "More", 26, WHITE);
       char t[24]; snprintf(t, sizeof t, "%d of %d", p.sheet + 1, sheets(page));
       if (n == MORE) c.text(mid, b.y + 82, t, 18, FAINT, false);
@@ -289,7 +289,7 @@ void Settings::drawPick(Canvas& c) const {
     for (int k = 0; k < n; k++) {
       const Box b = choiceBox(k, n);
       const bool on = (int)lroundf(now) == k;
-      c.box(b.x, b.y, b.w, b.h, b.r, on ? TEAL : KEY);
+      c.box(b.x, b.y, b.w, b.h, b.r, on ? ACCENT : KEY);
       fit(c, b.x + b.w / 2, b.y + b.h / 2, menu.says(*i, (float)k), n <= 4 ? 26 : 21, b.w - 12, on ? BLACK : WHITE, true, MIDDLE);
     }
     return;
@@ -305,7 +305,7 @@ void Settings::drawPick(Canvas& c) const {
   c.text(LEFT_ + 8 + 436, PICK_Y + 49, menu.says(*i, draft).c_str(), 46, WHITE);
   const Box s = stepBox(4);
   const bool other = fabsf(draft - now) > i->step / 4;
-  c.box(s.x, s.y, s.w, s.h, s.r, other ? TEAL : KEY); c.text(s.x + s.w / 2, s.y + s.h / 2, other ? "Save" : "No change", 27, other ? BLACK : FAINT);
+  c.box(s.x, s.y, s.w, s.h, s.r, other ? ACCENT : KEY); c.text(s.x + s.w / 2, s.y + s.h / 2, other ? "Save" : "No change", 27, other ? BLACK : FAINT);
 }
 
 void Settings::tapPick(float x, float y) {

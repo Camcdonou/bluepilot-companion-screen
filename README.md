@@ -165,6 +165,17 @@ The four amounts over the limit are presets: the one you pick stays picked when 
 changes, and what it adds goes along (the third is +2 below 35, +3 below 55 and +5 from
 there up). An amount you set with − and + that isn't one of the four stays as it is.
 
+Tap one of the four, or slide the green bubble to it. Nothing is asked of A-ICBM until the finger lets go, and then only
+once. If A-ICBM is paused, the comma goes away or AUTO changes before that, nothing is. An amount in between shows as a
+small mark under the four.
+
+With AUTO off the bar is a strip of speeds, every 5 mph from 15 to 85. In the middle, a shade lighter, is the one closest to
+how fast you drive. A swipe only looks at slower or faster ones; a tap sets one, and a white bubble shows which. Six
+seconds after the last touch it goes back to your speed, but never under a finger.
+
+Green is A-ICBM's colour, and means that all is well; white is your own speed; teal is Eco, electric and the hybrid battery;
+amber is slowing down or a warning; red is paused or stop.
+
 The street, the next speed limit and early curve warnings come from the road maps
 the comma has downloaded (`companion_map.py`, on the comma). Where the map or the camera
 isn't sure how wide the road is, it draws the best guess; numbers are never guessed.
@@ -202,7 +213,7 @@ If A-ICBM is paused some other way, the key turns into PAUSED, to start it again
 Details, under Status, also has a page for the comma itself: how busy, full and hot it is, by its own word (BluePilot's `deviceState`).
 It's read once a second while that page is open, and every ten seconds otherwise, for the graphs and for a warning on the road:
 "Comma is getting hot" from 6 degrees below where BluePilot stops driving (100°C on a comma 4, 96 on the others). Both this and the
-bookmark by way of the add-on need the add-on 0.9.0.
+bookmark by way of the add-on need the add-on 0.9.0. Speeds from 15 to 19 mph need 0.10.0.
 
 In reverse the truck from above takes over (`reverse`): the wheels' path, the
 truck's own four rear sensors, and its cross-traffic alert. Ford gives the sensors'

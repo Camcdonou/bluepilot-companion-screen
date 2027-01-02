@@ -160,6 +160,6 @@ void drawLaneArrows(Canvas& c, int side, bool blocked, float age) {
   for (int j = 0; j < 2; j++) {
     const float x = mid + side * (j * 40 - 46), much = blocked ? 0.5f + 0.5f * pulse(age, 1.5f) : 0.35f + 0.65f * (1 - fmodf(age * 1.3f - j * 0.35f + 2, 1));
     const std::array<float, 2> q[6] = {{x, y - 32}, {x + side * 20, y - 32}, {x + side * 52, y}, {x + side * 20, y + 32}, {x, y + 32}, {x + side * 32, y}};
-    c.shape(q, 6, blocked ? EDGE_RED : TEAL, much);
+    c.shape(q, 6, blocked ? EDGE_RED : ACCENT, much);
   }
 }

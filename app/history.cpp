@@ -76,7 +76,7 @@ void History::others(const Drive& d) {
     if (limit > 0) {
       say(d.clock, BLUE, "Speed limit %d to %.0f", limit, d.limit);
       const bool goes = d.automatic && d.engaged && !d.paused && !d.off;
-      add(d, LIMIT, TEAL, words("Speed limit %.0f", d.limit), goes ? "" : !d.engaged ? "Cruise was off" : d.paused || d.off ? "A-ICBM wasn't on" : "AUTO was off", goes ? wanted : 0, 0);
+      add(d, LIMIT, ACCENT, words("Speed limit %.0f", d.limit), goes ? "" : !d.engaged ? "Cruise was off" : d.paused || d.off ? "A-ICBM wasn't on" : "AUTO was off", goes ? wanted : 0, 0);
       limitAt = goes ? d.clock : -99;
     }
     limit = (int)d.limit;

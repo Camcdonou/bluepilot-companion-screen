@@ -95,12 +95,12 @@ std::string Settings::updateSays(Rgb& k) const {
     const std::string spd = formatSpeed(update.speedBps);
     if (!spd.empty()) snprintf(t, sizeof t, "%d%%, %s", update.percent, spd.c_str());
     else snprintf(t, sizeof t, "Downloading, %d%%", update.percent);
-    k = TEAL;
-  } else if (update.busy()) { snprintf(t, sizeof t, update.state == Update::TRYING ? "Trying it out" : "Installing"); k = TEAL; }
+    k = ACCENT;
+  } else if (update.busy()) { snprintf(t, sizeof t, update.state == Update::TRYING ? "Trying it out" : "Installing"); k = ACCENT; }
   else if (update.state == Update::READY && !update.older(version)) {
     if (update.sizeMb > 0) snprintf(t, sizeof t, "%s (%d MB)", update.version.c_str(), update.sizeMb);
     else snprintf(t, sizeof t, "%s is ready", update.version.c_str());
-    k = TEAL;
+    k = ACCENT;
   } else if (update.state == Update::FAILED) { snprintf(t, sizeof t, "Didn't work"); k = AMBER; }
   return t;
 }
@@ -153,7 +153,7 @@ void Settings::drawUpdates(Canvas& c) const {
             big = std::string("The newest ") + (dev ? "Dev" : "Stable") + " is older: " + v + sz;
             small = "Going back keeps your settings.";
           } else {
-            big = v + " is ready" + sz; k = TEAL;
+            big = v + " is ready" + sz; k = ACCENT;
             small = !update.releaseNote.empty() ? update.releaseNote : "The screen restarts after installing.";
           }
           break;
@@ -167,16 +167,16 @@ void Settings::drawUpdates(Canvas& c) const {
       }
   }
   fit(c, 604, 120, big, 34, 852, k, true, LEFT, 0.5f);
-  if (part >= 0) { c.box(604, 178, 852, 16, 8, KEY); if (part > 0) c.box(604, 178, std::max(16.0f, 852 * std::min(1.0f, part)), 16, 8, TEAL); }
+  if (part >= 0) { c.box(604, 178, 852, 16, 8, KEY); if (part > 0) c.box(604, 178, std::max(16.0f, 852 * std::min(1.0f, part)), 16, 8, ACCENT); }
   fit(c, 604, 156, small, 20, 852, SOFT, false, LEFT, 0.6f);
 
   static const char* const what[2][2] = {{"Stable", "Road tested"}, {"Dev", "Newest, can have bugs"}};
   for (int i = 0; i < 2; i++) {
     const Box b = channelBox(i); const bool on = i == (dev ? 1 : 0);
-    c.box(b.x, b.y, b.w, b.h, b.r, on ? TEAL : KEY);
+    c.box(b.x, b.y, b.w, b.h, b.r, on ? ACCENT : KEY);
     c.text(b.x + b.w / 2, b.y + 33, what[i][0], 26, on ? BLACK : WHITE); c.text(b.x + b.w / 2, b.y + 65, what[i][1], 17, on ? BLACK : SOFT, false);
   }
-  if (const char* key = updateKey()) { c.box(GO.x, GO.y, GO.w, GO.h, GO.r, TEAL); c.text(GO.x + GO.w / 2, GO.y + GO.h / 2, key, 30, BLACK); }
+  if (const char* key = updateKey()) { c.box(GO.x, GO.y, GO.w, GO.h, GO.r, ACCENT); c.text(GO.x + GO.w / 2, GO.y + GO.h / 2, key, 30, BLACK); }
   else { c.box(GO.x, GO.y, GO.w, GO.h, GO.r, KEY); c.text(GO.x + GO.w / 2, GO.y + GO.h / 2, "Please wait", 26, FAINT); }
 }
 
@@ -198,7 +198,7 @@ void Settings::drawUpdateConfirm(Canvas& c) const {
   fit(c, mid, ASK_Y + 118, two, 20, ASK_W - 40, SOFT, false, MIDDLE, 0.6f);
   c.box(ASK_X + 16, YES_Y, YES_W, 86, 14, KEY);
   c.text(ASK_X + 16 + YES_W / 2, YES_Y + 43, updateAutoOpened ? "Not now" : "Cancel", 27, WHITE);
-  c.box(ASK_X + ASK_W - 16 - YES_W, YES_Y, YES_W, 86, 14, TEAL);
+  c.box(ASK_X + ASK_W - 16 - YES_W, YES_Y, YES_W, 86, 14, ACCENT);
   c.text(ASK_X + ASK_W - 16 - YES_W / 2, YES_Y + 43, back ? "Go back" : "Update", 27, BLACK);
 }
 

@@ -156,8 +156,8 @@ static void drawHistory(Canvas& c, const Drive& d, const History& h, float scrol
 static const Rgb GAS{255, 140, 66}, TAB{38, 48, 60};
 static const float PLAIN[3] = {1, 1, 1};
 static Rgb coldOr(float f, Rgb k) { return f <= 37 ? CYAN : k; }  // when the truck's own dash warns of ice
-static Rgb modeColour(const std::string& m) { return m.empty() ? FAINT : m == "Eco" ? GREEN : m == "Sport" ? AMBER : m == "Normal" ? WHITE : CYAN; }
-static Rgb runColour(Drive::Power p) { return p == Drive::GAS ? GAS : p == Drive::CHARGING ? CYAN : p == Drive::ELECTRIC ? GREEN : FAINT; }
+static Rgb modeColour(const std::string& m) { return m.empty() ? FAINT : m == "Eco" ? TEAL : m == "Sport" ? AMBER : m == "Normal" ? WHITE : CYAN; }
+static Rgb runColour(Drive::Power p) { return p == Drive::GAS ? GAS : p == Drive::CHARGING ? CYAN : p == Drive::ELECTRIC ? TEAL : FAINT; }
 
 static void drawTruck(Canvas& c, const Drive& d) {
   const Truck& t = d.truck;
@@ -169,7 +169,7 @@ static void drawTruck(Canvas& c, const Drive& d) {
     c.box(x - w / 2, 121, w, 62, 13, {10, 14, 20}, 0.88f);
     words(c, x, 143, a, 28, k, true, MIDDLE); words(c, x, 169, b, 15, SOFT, false, MIDDLE);
   };
-  pill(718, said("%.0f%%", t.battery), "hybrid battery", t.battery >= 0 ? GREEN : WHITE);
+  pill(718, said("%.0f%%", t.battery), "hybrid battery", t.battery >= 0 ? TEAL : WHITE);
   pill(866, said("%.0f\u00b0F", t.inside), "inside", WHITE);
   pill(1050, said("%.0f\u00b0F", t.engine), "engine", WHITE);
   float psi, others;
@@ -183,8 +183,8 @@ static void drawTruck(Canvas& c, const Drive& d) {
   if (const int rpm = std::isfinite(t.rpm) ? (int)lroundf(t.rpm / 10) * 10 : -1; rpm > 0) {
     char n[16]; if (rpm >= 1000) snprintf(n, sizeof n, "%d,%03d", rpm / 1000, rpm % 1000); else snprintf(n, sizeof n, "%d", rpm);
     words(c, 1206, 68, n, 42); words(c, 1212 + Canvas::width(n, 42), 74, "rpm", 18, FAINT, false);
-  } else words(c, 1206, 68, rpm < 0 ? "\u2013" : "Off", 42, rpm < 0 ? WHITE : GREEN);
-  for (int i = 0; i < 12; i++) { const float h = 10 + i * 2.6f; c.box(1366 + i * 8, 86 - h, 5.5f, h, 2, t.rpm > i * 500 + 100 ? i > 9 ? RED : TEAL : i > 9 ? Rgb{70, 34, 38} : TAB); }
+  } else words(c, 1206, 68, rpm < 0 ? "\u2013" : "Off", 42, rpm < 0 ? WHITE : TEAL);
+  for (int i = 0; i < 12; i++) { const float h = 10 + i * 2.6f; c.box(1366 + i * 8, 86 - h, 5.5f, h, 2, t.rpm > i * 500 + 100 ? i > 9 ? RED : ACCENT : i > 9 ? Rgb{70, 34, 38} : TAB); }
   const auto card = [&](float x, float y, const char* name, const std::string& v, const char* unit, Rgb k) {
     c.box(x, y, 136, 90, 14, PANEL); words(c, x + 14, y + 20, name, 17, FAINT, false);
     fit(c, x + 14, y + 60, v, 38, 112, k);
@@ -217,7 +217,7 @@ static void drawPower(Canvas& c, const Drive& d, const History& h) {
     c.glow(ex, ey, 70, GAS, 0.4f);
     if (d.mph >= 1 && p == Drive::GAS) for (float y = ey + 24 + run * 0.8f; y < fy - 14; y += 24) { c.line(fx - 9, y, fx, y + 8, 5, GAS, 0.9f); c.line(fx, y + 8, fx + 9, y, 5, GAS, 0.9f); }
   }
-  const Rgb cell = t.battery >= 0 ? GREEN : FAINT;
+  const Rgb cell = t.battery >= 0 ? TEAL : FAINT;
   c.box(bx - 46, by - 24, 92, 48, 10, {10, 20, 16}, 0.95f, 3, cell); c.box(bx + 46, by - 9, 6, 18, 2, cell);
   words(c, bx, by, said("%.0f%%", t.battery), 27, cell, true, MIDDLE);
   c.box(ex - 54, ey - 19, 108, 38, 10, {10, 14, 20}, 0.88f, 2, engine ? GAS : Rgb{90, 100, 112});
@@ -232,7 +232,7 @@ static void drawPower(Canvas& c, const Drive& d, const History& h) {
   }
   words(c, 604, 281, "5 min ago", 15, FAINT, false); words(c, 1164, 281, "now", 15, FAINT, false, RIGHT);
   float x = 742;
-  for (const auto& [name, of] : {std::pair<const char*, Rgb>{"Gas", GAS}, {"Electric", GREEN}, {"Charging", CYAN}}) { c.dot(x, 281, 5, of); words(c, x + 11, 281, name, 15, SOFT, false); x += 36 + Canvas::width(name, 15, false); }
+  for (const auto& [name, of] : {std::pair<const char*, Rgb>{"Gas", GAS}, {"Electric", TEAL}, {"Charging", CYAN}}) { c.dot(x, 281, 5, of); words(c, x + 11, 281, name, 15, SOFT, false); x += 36 + Canvas::width(name, 15, false); }
 
   c.box(1184, 24, 1, 256, 0, TAB);
   words(c, 1204, 40, "Running on", 18, FAINT, false);
@@ -257,10 +257,10 @@ static void drawMotion(Canvas& c, const Drive& d, const History& h) {
   const bool known = std::isfinite(t.faster) && std::isfinite(t.left);
   if (known) {
     float ax = 0, ay = 0, bx, by; int i = 0;
-    for (const auto& [right, faster] : h.pushes) { spot(right, faster, bx, by); if (i++) c.line(ax, ay, bx, by, 4, TEAL, 0.05f + 0.5f * i / h.pushes.size()); ax = bx; ay = by; }
+    for (const auto& [right, faster] : h.pushes) { spot(right, faster, bx, by); if (i++) c.line(ax, ay, bx, by, 4, ACCENT, 0.05f + 0.5f * i / h.pushes.size()); ax = bx; ay = by; }
     spot(-t.left, t.faster, bx, by);
-    if (i) c.line(ax, ay, bx, by, 4, TEAL, 0.55f);
-    c.glow(bx, by, 34, TEAL, 0.6f); c.dot(bx, by, 11, TEAL); c.dot(bx, by, 5, WHITE);
+    if (i) c.line(ax, ay, bx, by, 4, ACCENT, 0.55f);
+    c.glow(bx, by, 34, ACCENT, 0.6f); c.dot(bx, by, 11, ACCENT); c.dot(bx, by, 5, WHITE);
   }
   words(c, 868, 30, known ? said("%.2f g", sqrtf(t.left * t.left + t.faster * t.faster)) : "\u2013", 22, WHITE, true, RIGHT);
 
@@ -270,7 +270,7 @@ static void drawMotion(Canvas& c, const Drive& d, const History& h) {
   c.dot(wx, wy, 62, rim); c.dot(wx, wy, 49, PANEL);
   for (const float q : {a, a + (float)M_PI, a + (float)M_PI / 2}) c.line(wx, wy, wx + cosf(q) * 54, wy + sinf(q) * 54, 13, rim);
   c.dot(wx, wy, 18, rim);
-  const float up = a - (float)M_PI / 2; c.line(wx + cosf(up) * 50, wy + sinf(up) * 50, wx + cosf(up) * 61, wy + sinf(up) * 61, 12, TEAL);
+  const float up = a - (float)M_PI / 2; c.line(wx + cosf(up) * 50, wy + sinf(up) * 50, wx + cosf(up) * 61, wy + sinf(up) * 61, 12, ACCENT);
   words(c, wx, 246, !std::isfinite(d.steer) ? "\u2013" : fabsf(d.steer) < 3 ? "Straight" : said(d.steer > 0 ? "%.0f\u00b0 left" : "%.0f\u00b0 right", fabsf(d.steer)), 24, WHITE, true, MIDDLE);
   // the brakes have no 100% that is known, so theirs is only on or off beside the bar
   const struct { float x, part; Rgb k; const char* name; std::string v; } bar[2] = {{1084, t.pedal / 100, GREEN, "Gas", said("%.0f%%", t.pedal)}, {1134, t.brake / 3000, RED, "Brake", t.braking < 0 ? "\u2013" : t.braking ? "On" : "Off"}};
@@ -285,10 +285,10 @@ static void drawMotion(Canvas& c, const Drive& d, const History& h) {
   const bool drives = d.mph >= 1 && t.wheelKw > 0.5f, helps = t.rear >= 20;
   for (int i = 0; i < 4; i++) {
     const float qx = 1198 + (i % 2 ? 98 : 6), qy = 52 + 232 * (i < 2 ? 0.235f : 0.79f), k = i < 2 ? (drives ? 1 : 0) : helps ? std::clamp(0.35f + t.rear / 500, 0.0f, 1.0f) : 0;
-    if (k > 0) c.glow(qx, qy, 30, TEAL, 0.6f * k);
-    c.box(qx - 7, qy - 20, 14, 40, 5, mix(Rgb{66, 78, 92}, TEAL, k));
+    if (k > 0) c.glow(qx, qy, 30, ACCENT, 0.6f * k);
+    c.box(qx - 7, qy - 20, 14, 40, 5, mix(Rgb{66, 78, 92}, ACCENT, k));
   }
-  words(c, 1330, 76, "Rear wheels", 17, FAINT, false); words(c, 1330, 104, !std::isfinite(t.rear) ? "\u2013" : helps ? "Helping" : "Resting", 29, helps ? TEAL : WHITE);
+  words(c, 1330, 76, "Rear wheels", 17, FAINT, false); words(c, 1330, 104, !std::isfinite(t.rear) ? "\u2013" : helps ? "Helping" : "Resting", 29, helps ? ACCENT : WHITE);
   words(c, 1330, 152, "Grip", 17, FAINT, false); words(c, 1330, 180, t.grip < 0 ? "\u2013" : t.grip ? "Good" : "Slipping", 29, t.grip < 0 ? WHITE : t.grip ? GREEN : AMBER);
   words(c, 1330, 228, "Mode", 17, FAINT, false); fit(c, 1330, 256, t.mode.empty() ? "\u2013" : t.mode, 29, 132, t.mode.empty() ? WHITE : modeColour(t.mode));
 }
@@ -375,11 +375,11 @@ static void drawAfter(Canvas& c, const Drive& d, const History& h) {
   c.box(1048, 8, 424, 178, 14, PANEL); words(c, 1064, 34, h.seconds < 1 ? "No drive yet" : d.numbers() ? "This drive" : "Last drive", 24);
   if (h.seconds >= 1) { snprintf(t, sizeof t, "%.1f miles, %.0f min", h.miles, h.seconds / 60); words(c, 1456, 34, t, 18, FAINT, false, RIGHT); }
   const struct { std::string v; const char* name; Rgb k; } num[3] = {{(h.mpg > 0 ? "~" : "") + said("%.0f", h.mpg), "average mpg", WHITE},
-      {h.milesKnown > 0.1 ? said("%.0f%%", (float)(h.milesElectric / h.milesKnown * 100)) : "\u2013", "electric", GREEN}, {h.slowingKnown ? said("~%.1f", (float)h.wonBack) : "\u2013", "kWh won back", CYAN}};
+      {h.milesKnown > 0.1 ? said("%.0f%%", (float)(h.milesElectric / h.milesKnown * 100)) : "\u2013", "electric", TEAL}, {h.slowingKnown ? said("~%.1f", (float)h.wonBack) : "\u2013", "kWh won back", CYAN}};
   for (int i = 0; i < 3; i++) { words(c, 1118 + i * 142, 82, num[i].v, 44, num[i].v == "\u2013" ? WHITE : num[i].k, true, MIDDLE); words(c, 1118 + i * 142, 114, num[i].name, 17, FAINT, false, MIDDLE); }
   const float part = h.seconds > 1 ? (float)(h.driven / h.seconds) : 0;
-  c.box(1064, 138, 392, 16, 8, {38, 48, 60}); if (part > 0.05f) c.box(1064, 138, 392 * part, 16, 8, TEAL);
-  snprintf(t, sizeof t, "A-ICBM on %.0f%% of the time", part * 100); words(c, 1064, 170, t, 16, TEAL);
+  c.box(1064, 138, 392, 16, 8, {38, 48, 60}); if (part > 0.05f) c.box(1064, 138, 392 * part, 16, 8, ACCENT);
+  snprintf(t, sizeof t, "A-ICBM on %.0f%% of the time", part * 100); words(c, 1064, 170, t, 16, ACCENT);
   const struct { const char* name; int v; } count[2] = {{"Slowed for curves", h.curves}, {"Slowed for cars", h.cars}};
   const char* open = d.truck.opened();
   for (int i = 0; i < 2; i++) {
@@ -399,7 +399,7 @@ void drawLooking(Canvas& c, const Drive& d, const Health& hp, float cats) {
   c.box(1048, 8, 424, 178, 14, PANEL);
   const char *title, *a, *b;
   std::string btLine;
-  Rgb titleC = WHITE, dotC = TEAL;
+  Rgb titleC = WHITE, dotC = ACCENT;
   if (d.answers) { title = "The comma is here"; a = "But A-ICBM isn't running."; b = "Is its USB adapter plugged in?"; titleC = dotC = AMBER; }
   else if (btParked) { title = "BluePilot parked"; a = "Connected over Bluetooth."; b = "Driving view starts at ignition"; titleC = GREEN; dotC = GREEN; }
   else if (btPaired) { title = "Looking for the comma"; btLine = "Bluetooth paired (" + hp.btSays + ")."; a = btLine.c_str(); b = "Connects when your comma wakes up"; }
@@ -414,7 +414,7 @@ void drawLooking(Canvas& c, const Drive& d, const Health& hp, float cats) {
   const struct { const char* name; Rgb k; } step[3] = {
       {"Bluetooth", btPaired ? GREEN : btReady ? AMBER : FAINT},
       {"Comma", d.answers || btParked ? GREEN : btPaired ? AMBER : FAINT},
-      {"Driving", d.answers ? RED : btParked ? TEAL : FAINT}};
+      {"Driving", d.answers ? RED : btParked ? ACCENT : FAINT}};
   c.box(1048, 194, 424, 102, 14, PANEL);
   for (int i = 0; i < 3; i++) { const float x = 1118 + i * 142; if (i) c.box(x - 116, 229, 90, 4, 2, {50, 62, 76}); c.dot(x, 231, 13, step[i].k); c.text(x, 270, step[i].name, 19, WHITE); }
   viewDots(c, ROAD);

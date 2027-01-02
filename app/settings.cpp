@@ -140,7 +140,7 @@ void numbersColumn(Canvas& c, const Drive& d) {
   if (d.limit > 0) snprintf(t, sizeof t, "%.0f", d.limit); else snprintf(t, sizeof t, "\u2013");
   c.text(519.8f, 170.6f, t, 48, BLACK);
   if (!d.cruising()) snprintf(t, sizeof t, "\u2013"); else snprintf(t, sizeof t, "%.0f", d.target);
-  c.text(520, 232, t, 52, d.why != Drive::STEADY ? AMBER : d.automatic ? TEAL : WHITE);
+  c.text(520, 232, t, 52, d.why != Drive::STEADY ? AMBER : d.automatic ? ACCENT : WHITE);
   c.text(520, 266, "A-ICBM", 17, WHITE); c.text(520, 284, !d.numbers() ? "no data" : d.off ? "is off" : d.paused ? "paused" : !d.engaged ? "cruise off" : "target", 14, d.paused || d.off ? RED : FAINT, false);
   if (d.mode == Drive::DEMO) c.text(520, 308, "DEMO", 15, AMBER);
 }
@@ -149,7 +149,7 @@ static const char* const BESIDE[3] = {"map", "sounds", "clicks"};
 static Box besideBox(int k) { return {LEFT_ + 448 + k * 149.4f, 188, 141.2f, 118, 12}; }
 static int besideAt(float x) { return std::clamp((int)((x - LEFT_ - 444) / 149.4f), 0, 2); }
 void dots(Canvas& c, float mid, float y, int n, int on) {
-  for (int k = 0; k < n; k++) c.dot(mid + (k - (n - 1) / 2.0f) * 16, y, k == on ? 4.5f : 3.5f, k == on ? TEAL : Rgb{86, 100, 118});
+  for (int k = 0; k < n; k++) c.dot(mid + (k - (n - 1) / 2.0f) * 16, y, k == on ? 4.5f : 3.5f, k == on ? ACCENT : Rgb{86, 100, 118});
 }
 void Settings::tile(Canvas& c, const Box& b, const char* name, const char* value, Rgb colour, bool plain, int choices, int on) const {
   const float mid = b.x + b.w / 2;
@@ -188,7 +188,7 @@ int Settings::tabUnder(float x) { return std::clamp((int)((x - LEFT_ + 4) / 179.
 void Settings::drawTabs(Canvas& c, float lit) {
   static const char* const tabs[PAGES] = {"Favorites", "A-ICBM", "Comma", "Screen", "Setup"};
   for (int i = 0; i < PAGES; i++) c.box(LEFT_ + i * 179.2f, 8, 171.2f, 46, 11, TAB);
-  c.box(LEFT_ + lit * 179.2f, 8, 171.2f, 46, 11, TEAL);
+  c.box(LEFT_ + lit * 179.2f, 8, 171.2f, 46, 11, ACCENT);
   for (int i = 0; i < PAGES; i++) c.text(LEFT_ + i * 179.2f + 85.6f, 31, tabs[i], 22, fabsf(i - lit) < 0.5f ? BLACK : SOFT);
 }
 
@@ -205,14 +205,14 @@ void Settings::draw(Canvas& c, int page, const Drive& d, const History& h, const
     drawComma(c, page);
   } else if (page == 3) {
     level = bright(d.outside);
-    meter(c, LEFT_, "Brightness", level * 10, {150, 86, 10}, {255, 208, 96}, 12); meter(c, LEFT_ + 448, "Volume", get("volume"), {15, 106, 96}, {64, 240, 216});
+    meter(c, LEFT_, "Brightness", level * 10, {150, 86, 10}, {255, 208, 96}, 12); meter(c, LEFT_ + 448, "Volume", get("volume"), {34, 96, 42}, {134, 236, 140});
     const Setting& w = at("when");
     c.box(LEFT_, 188, 440, 118, 12, PANEL);
     c.text(LEFT_ + 14, 210, w.name, 20, SOFT, false, LEFT);
-    if (w.value == MANUAL) c.text(LEFT_ + 426, 210, "Manual", 20, TEAL, true, RIGHT);  // plus or minus did that; any of these ends it
+    if (w.value == MANUAL) c.text(LEFT_ + 426, 210, "Manual", 20, ACCENT, true, RIGHT);  // plus or minus did that; any of these ends it
     for (int k = 0; k < 3; k++) {
       const Box b = whenBox(k);
-      c.box(b.x, b.y, b.w, b.h, b.r, w.value == k ? TEAL : KEY);
+      c.box(b.x, b.y, b.w, b.h, b.r, w.value == k ? ACCENT : KEY);
       c.text(b.x + b.w / 2, b.y + b.h / 2 + 1, w.options[k], 20, w.value == k ? Rgb{0, 0, 0} : WHITE);
     }
     for (int i = 0; i < 3; i++) { const Setting& s = at(BESIDE[i]); tile(c, besideBox(i), s.name, shown(s), valueColour(shown(s)), false, (int)s.options.size(), s.value); }
@@ -243,7 +243,7 @@ void Settings::pad(Canvas& c) const {
   for (int k = 0; k < 13; k++) {
     const Box b = padKey(k);
     const bool save = k == 11;
-    c.box(b.x, b.y, b.w, b.h, b.r, save && enough ? TEAL : KEY);
+    c.box(b.x, b.y, b.w, b.h, b.r, save && enough ? ACCENT : KEY);
     c.text(b.x + b.w / 2, b.y + b.h / 2, names[k], names[k][1] ? 25 : 42, save ? (enough ? BLACK : FAINT) : WHITE);
   }
 }

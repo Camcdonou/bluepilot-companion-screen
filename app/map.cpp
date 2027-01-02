@@ -417,7 +417,7 @@ void MapView::draw(Canvas& c, const Drive& d, int x0, float cardsFrom) {
     c.sprite(car, q.x - w * k / 2, q.y - h * k * 0.66f, w * k, h * k, lit);  // its back is where the line ends
     snprintf(a, sizeof a, "%.0f ft", d.lead < 60 ? roundf(d.lead * 3.28084f / 5) * 5 : roundf(d.lead * 3.28084f / 10) * 10);
     if (d.leadSeconds > 0 && d.mph > 5) snprintf(b, sizeof b, "%.1f sec", d.leadSeconds); else snprintf(b, sizeof b, "ahead");
-    chip(q.x + 82, q.y - 14, d.why == Drive::CAR ? AMBER : TEAL);
+    chip(q.x + 82, q.y - 14, d.why == Drive::CAR ? AMBER : ACCENT);
   }
   labels(taken, d.street, step_);
   for (const Label& l : names) {

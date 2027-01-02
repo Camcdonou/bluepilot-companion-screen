@@ -39,6 +39,8 @@ class Panel {
   void drawAll(Canvas& c, float dt, const Health& health);  // the normal screens
   void drawPlain(Canvas& c, float dt);                      // the simple one
   void drawKeys(Canvas& c, bool onlyMenu);
+  void drawAmount(Canvas& c);   // what is set, and the bar to choose it from
+  void sleepy(Canvas& c, int x0, int x1, int y0, int y1);  // darker, where the keys can't do anything now
   void drawNumbers(Canvas& c);
   void drawRoadView(Canvas& c, bool map);  // the road, or the map; both with the same cards
   void drawPress(Canvas& c, float dt);
@@ -55,6 +57,7 @@ class Panel {
   bool drawTiles(Canvas& c, const Health& health);  // the settings while they change; false when they are at rest
   void openPage(int page);     // right away, however far it is
   void told(const std::string& what, float seconds = 2.5f) { note = seconds; noteText = what; }
+  void pressed(int key, const char* name);  // tells A-ICBM and the history
   const char* cannot(int key) const;  // why a key can't do anything now, or nullptr
   Drive& drive;
   History& history;
@@ -65,6 +68,22 @@ class Panel {
   int flagKey() const;         // -1: Pause is there instead; 0: ready; from 1 up: how much is saved
   int drawn[12] = {-99};
   int held = -1;
+  struct Bar {  // the four amounts side by side, and the bubble that slides over them; a finger can take it along
+    float at = -1, speed = 0, full = 1, lift = 0;  // full: 1 the bubble on one of them, 0 only a mark below, for an amount in between
+    bool held = false, moved = false, automatic = false;
+    float from = 0, grab = 0, to = 0;  // where the finger landed, how far from the bubble's middle, and where it wants it
+    int over = -1;             // the one that the finger would choose
+  } bar;
+  bool slideBar(float dt);     // false: nothing moved
+  struct Strip {  // with AUTO off: every 5 mph, side by side, around how fast it goes. A swipe looks further, a tap sets one.
+    float at = 0, speed = 0, goal = 0;  // the one in the middle, counted from the slowest
+    float set = 0, setSpeed = 0, full = 1;  // where the bubble is, and what it is, as in Bar
+    int near = -1;             // the one closest to how fast it goes; -1: not shown yet
+    bool held = false, moved = false;
+    float from = 0, fromAt = 0, last = 0, lastMoved = 0, let = -99;  // let: when a finger last left it
+  } strip;
+  bool rollStrip(float dt);    // the same for it
+  void drawStrip(Canvas& c);
   Slider views{GROUPS}, rows{ROWS[0]}, sets{Settings::PAGES};  // views goes sideways over the groups, rows up and down in one
   int group = 0;               // the one that rows is in; the others show their first
   bool drove = false;          // far enough to look back on, when parked

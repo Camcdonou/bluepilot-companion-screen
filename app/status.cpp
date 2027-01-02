@@ -87,8 +87,8 @@ static void past(Canvas& c, float x, const std::vector<float>& v, float lo, floa
   for (size_t i = 0; i < v.size(); i++) if (std::isfinite(v[i])) { const float tall = std::max(1.5f, TALL_ * std::clamp((v[i] - lo) / (hi - lo), 0.0f, 1.0f)); c.box(x + (Pi::KEEPS - (float)v.size() + (float)i) * each, LOW - tall, each - 0.6f, tall, 0, colour(v[i])); }
 }
 static void bar(Canvas& c, float x, float part, Rgb k) { c.box(x, 176, ALONG, 14, 7, TRACK); if (part >= 0) c.box(x, 176, std::max(14.0f, ALONG * std::min(1.0f, part)), 14, 7, k); }
-static Rgb full(float part) { return part > 0.9f ? RED : part > 0.75f ? AMBER : TEAL; }
-static Rgb load(float v) { return v > 90 ? RED : v > 70 ? AMBER : TEAL; }
+static Rgb full(float part) { return part > 0.9f ? RED : part > 0.75f ? AMBER : ACCENT; }
+static Rgb load(float v) { return v > 90 ? RED : v > 70 ? AMBER : ACCENT; }
 static Rgb heat(float v) { return v > 80 ? RED : v > 70 ? AMBER : GREEN; }  // it slows itself down from 80
 static Rgb commaHeat(float v) { return v > 95 ? RED : v > 88 ? AMBER : GREEN; }
 static void say(Canvas& c, int i, const char* name, const std::string& v, Rgb k = WHITE) {  // nine lines under the cards
@@ -99,7 +99,7 @@ static Box tabBox(int k) { return {1188 + k * 137.0f, 14, 133, 54, 12}; }  // th
 
 void Settings::drawDetails(Canvas& c, const Drive& d, const Health& hp) const {
   subPage(c, "Details", commaTab ? "The comma itself. Graphs: 10 minutes" : "This screen itself. Graphs: one minute");
-  for (int k = 0; k < 2; k++) { const Box b = tabBox(k); const bool lit = k == (int)commaTab; c.box(b.x, b.y, b.w, b.h, b.r, lit ? TEAL : KEY); c.text(b.x + b.w / 2, b.y + 27, k ? "Comma" : "This screen", 20, lit ? BLACK : WHITE); }
+  for (int k = 0; k < 2; k++) { const Box b = tabBox(k); const bool lit = k == (int)commaTab; c.box(b.x, b.y, b.w, b.h, b.r, lit ? ACCENT : KEY); c.text(b.x + b.w / 2, b.y + 27, k ? "Comma" : "This screen", 20, lit ? BLACK : WHITE); }
   if (commaTab) { drawMachine(c, d); return; }
   char t[48], b[48];
   if (hp.busy < 0) snprintf(t, sizeof t, "\u2013"); else snprintf(t, sizeof t, "%d%%", hp.busy);
@@ -164,7 +164,7 @@ void Settings::drawMachine(Canvas& c, const Drive& d) const {
   const float used = m.disk > 0 && std::isfinite(m.free) ? 1 - m.free / m.disk : NAN;
   number(t, "%.0f%%", used * 100);
   if (std::isfinite(used)) snprintf(b, sizeof b, "Old drives make room"); else b[0] = 0;  // so a full one is normal
-  bar(c, card(c, 3, "Storage", t, b, WHITE), std::isfinite(used) ? used : -1, TEAL);
+  bar(c, card(c, 3, "Storage", t, b, WHITE), std::isfinite(used) ? used : -1, ACCENT);
 
   c.box(LEFT_, 212, WIDTH, 92, 12, CARD);
   if (m.is != Machine::SAYS) {

@@ -9,8 +9,8 @@
 #include <vector>
 
 struct Rgb { uint8_t r, g, b; };
-constexpr Rgb WHITE{255, 255, 255}, BLACK{0, 0, 0}, TEAL{45, 212, 191}, BLUE{90, 169, 255}, AMBER{255, 176, 32}, RED{255, 77, 77},
-    GREEN{53, 208, 127}, KEY{46, 60, 80}, DARK{10, 14, 20}, EDGE{98, 112, 130}, SOFT{206, 214, 222}, PAPER{5, 7, 10};
+constexpr Rgb WHITE{255, 255, 255}, BLACK{0, 0, 0}, ACCENT{99, 207, 107}, TEAL{45, 212, 191}, YOURS{232, 238, 234}, BLUE{90, 169, 255}, AMBER{255, 176, 32}, RED{255, 77, 77},
+    GREEN = ACCENT, KEY{41, 57, 46}, DARK{10, 14, 20}, EDGE{98, 112, 130}, SOFT{206, 214, 222}, PAPER{5, 7, 10};
 inline uint32_t pack(Rgb c) { return (uint32_t)c.r << 16 | (uint32_t)c.g << 8 | c.b; }
 inline Rgb mix(Rgb a, Rgb b, float k) {
   return {(uint8_t)(a.r + (b.r - a.r) * k), (uint8_t)(a.g + (b.g - a.g) * k), (uint8_t)(a.b + (b.b - a.b) * k)};

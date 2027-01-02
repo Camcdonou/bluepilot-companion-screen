@@ -191,7 +191,7 @@ static const Box NEWER{598, 250.5f, 84, 53, 11}, OLDER{782, 250.5f, 84, 53, 11},
 
 int Settings::flagRows() const { return flags.all.size() > SHOWN ? SHOWN - 1 : SHOWN; }  // the last row turns the pages then
 
-static Rgb tone(int why) { return why == Drive::CURVE ? AMBER : why == Drive::CAR ? CYAN : why == Drive::MODEL_SLOWS ? BLUE : TEAL; }
+static Rgb tone(int why) { return why == Drive::CURVE ? AMBER : why == Drive::CAR ? CYAN : why == Drive::MODEL_SLOWS ? BLUE : ACCENT; }
 
 static void graph(Canvas& c, const Flags::Flag& f, int have) {  // have: how much of it is in
   const float L = 922, R = 1380, T = 92, B = 222;
@@ -208,11 +208,11 @@ static void graph(Canvas& c, const Flags::Flag& f, int have) {  // have: how muc
     if (f.at[i].why) c.box(X((float)i), T, X((float)std::min(to, Flags::ALL - 1)) - X((float)i), B - T, 0, tone(f.at[i].why), 0.13f);
   }
   for (float v = lo; v <= hi + 0.1f; v += (float)step) { c.box(L, Y(v), R - L, 1, 0, {58, 70, 84}); snprintf(t, sizeof t, "%.0f", v); c.text(L - 10, Y(v), t, 16, FAINT, false, RIGHT); }
-  for (int i = 1; i < Flags::ALL; i++) if (const float a = f.at[i - 1].target, b = f.at[i].target; a > 0 && b > 0) c.line(X(i - 1.0f), Y(a), X((float)i), Y(b), 3, TEAL);
+  for (int i = 1; i < Flags::ALL; i++) if (const float a = f.at[i - 1].target, b = f.at[i].target; a > 0 && b > 0) c.line(X(i - 1.0f), Y(a), X((float)i), Y(b), 3, ACCENT);
   for (int i = 1; i < Flags::ALL; i++) if (const float a = f.at[i - 1].mph, b = f.at[i].mph; std::isfinite(a) && std::isfinite(b)) c.line(X(i - 1.0f), Y(a), X((float)i), Y(b), 4, WHITE);
   const float x = X(Flags::HALF - 0.5f), pole[4][2] = {{x, T}, {x + 20, T}, {x + 20, T + 14}, {x, T + 14}};
   c.box(x - 1, T, 2, B - T, 0, AMBER); c.quad(pole, AMBER);
-  c.text(1388, T + 12, "Speed", 16, WHITE, true, LEFT); c.text(1388, T + 33, "Target", 16, TEAL, true, LEFT);
+  c.text(1388, T + 12, "Speed", 16, WHITE, true, LEFT); c.text(1388, T + 33, "Target", 16, ACCENT, true, LEFT);
   c.text(L, 236, "30 sec before", 15, FAINT, false, LEFT); c.text(x, 236, "You tapped", 15, AMBER, false);
   c.text(R, 236, have < Flags::ALL ? "Still saving\u2026" : "30 sec after", 15, have < Flags::ALL ? AMBER : FAINT, false, RIGHT);
 }
@@ -221,7 +221,7 @@ void Settings::drawFlags(Canvas& c) const {
   const bool on = get("flag");
   const std::vector<Flags::Flag>& all_ = flags.all;
   subPage(c, "Flags", on ? "Keeps 30 seconds before and after each tap" : "Adds a Flag key where Pause is now");
-  for (int k = 0; k < 2; k++) { const Box b = switchBox(k); const bool lit = k == (int)on; c.box(b.x, b.y, b.w, b.h, b.r, lit ? TEAL : KEY); c.text(b.x + 48, b.y + 27, k ? "On" : "Off", 21, lit ? BLACK : WHITE); }
+  for (int k = 0; k < 2; k++) { const Box b = switchBox(k); const bool lit = k == (int)on; c.box(b.x, b.y, b.w, b.h, b.r, lit ? ACCENT : KEY); c.text(b.x + 48, b.y + 27, k ? "On" : "Off", 21, lit ? BLACK : WHITE); }
   if (all_.empty()) {
     c.box(598, 78, 860, 226, 14, CARD);
     c.text(1028, 166, on ? "Nothing flagged yet" : "For when A-ICBM does something odd", 28, WHITE);
@@ -234,7 +234,7 @@ void Settings::drawFlags(Canvas& c) const {
     const Flags::Flag& f = all_[k];
     const Box b = rowBox(i);
     const bool lit = k == at_;
-    c.box(b.x, b.y, b.w, b.h, b.r, lit ? KEY : CARD, 1, lit ? 3 : 0, TEAL); c.box(b.x + 10, b.y + 10, 5, 33, 2.5f, tone(f.why));
+    c.box(b.x, b.y, b.w, b.h, b.r, lit ? KEY : CARD, 1, lit ? 3 : 0, ACCENT); c.box(b.x + 10, b.y + 10, 5, 33, 2.5f, tone(f.why));
     fit(c, b.x + 26, b.y + 17, f.title(), 20, 232, WHITE); fit(c, b.x + 26, b.y + 38, f.when(flags.driveNow()), 16, 232, lit ? SOFT : FAINT, false);
   }
   if (rows < SHOWN) {

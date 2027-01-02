@@ -194,8 +194,8 @@ void Settings::drawConnection(Canvas& c) const {
     c.box(x, 84, 424, 218, 14, CARD);
     c.text(x + 20, 112, name, 18, SOFT, false, LEFT); fit(c, x + 20, 148, big, 30, 384, k, true, LEFT, 0.6f); fit(c, x + 20, 184, says, 17, 384, SOFT, false, LEFT);
   };
-  const auto button = [&](const Box& b, const char* says, bool first) { c.box(b.x, b.y, b.w, b.h, b.r, first ? TEAL : KEY); fit(c, b.x + b.w / 2, b.y + b.h / 2, says, 22, b.w - 16, first ? BLACK : WHITE, true, MIDDLE); };
-  if (pairing) card(598, "Bluetooth", "Pairing\u2026", "Keep the Pair screen open on your comma.", TEAL);
+  const auto button = [&](const Box& b, const char* says, bool first) { c.box(b.x, b.y, b.w, b.h, b.r, first ? ACCENT : KEY); fit(c, b.x + b.w / 2, b.y + b.h / 2, says, 22, b.w - 16, first ? BLACK : WHITE, true, MIDDLE); };
+  if (pairing) card(598, "Bluetooth", "Pairing\u2026", "Keep the Pair screen open on your comma.", ACCENT);
   else if (paired) card(598, "Bluetooth", btSays, "This screen remembers your comma.", GREEN);
   else if (btState == "ready") card(598, "Bluetooth", "Not paired", "Pair your comma once, and it connects by itself.", AMBER);
   else card(598, "Bluetooth", btSays, btSays == "Starting" ? "This takes a few seconds." : "Restart this screen if it stays like this.", SOFT);
@@ -249,8 +249,8 @@ void Settings::drawWifiHub(Canvas& c) const {
     const bool cur = !wifiSsid.empty() && joiningSsid == wifiSsid;
     c.box(602, 84, 856, 156, 14, CARD);
     fit(c, 624, 114, joiningSsid, 28, 810, WHITE, true, LEFT, 0.7f);
-    c.text(624, 146, cur ? "Connected to this network" : "Saved Wi-Fi network  \u00b7  Not connected", 18, cur ? GREEN : TEAL, false, LEFT);
-    c.box(WF_ACT_MAIN.x, WF_ACT_MAIN.y, WF_ACT_MAIN.w, WF_ACT_MAIN.h, WF_ACT_MAIN.r, cur ? KEY : TEAL);
+    c.text(624, 146, cur ? "Connected to this network" : "Saved Wi-Fi network  \u00b7  Not connected", 18, cur ? GREEN : WHITE, false, LEFT);
+    c.box(WF_ACT_MAIN.x, WF_ACT_MAIN.y, WF_ACT_MAIN.w, WF_ACT_MAIN.h, WF_ACT_MAIN.r, cur ? KEY : ACCENT);
     c.text(WF_ACT_MAIN.x + WF_ACT_MAIN.w / 2, WF_ACT_MAIN.y + WF_ACT_MAIN.h / 2, cur ? "Disconnect" : "Connect", 22, cur ? AMBER : BLACK);
     c.box(WF_ACT_PASS.x, WF_ACT_PASS.y, WF_ACT_PASS.w, WF_ACT_PASS.h, WF_ACT_PASS.r, KEY);
     c.text(WF_ACT_PASS.x + WF_ACT_PASS.w / 2, WF_ACT_PASS.y + WF_ACT_PASS.h / 2, "Change password", 21, WHITE);
@@ -263,7 +263,7 @@ void Settings::drawWifiHub(Canvas& c) const {
   int pages = 1;
   if (wifiScanState == "scanning") {
     c.box(602, 84, 856, 156, 14, CARD);
-    c.text(1030, 146, "Scanning for Wi-Fi networks\u2026", 26, TEAL);
+    c.text(1030, 146, "Scanning for Wi-Fi networks\u2026", 26, ACCENT);
     c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (wifiScan.empty()) {
     c.box(602, 84, 856, 156, 14, CARD);
@@ -281,12 +281,12 @@ void Settings::drawWifiHub(Canvas& c) const {
       const Box b = netBox(k);
       const bool cur = !wifiSsid.empty() && n.ssid == wifiSsid;
       const bool saved = isSavedHome(n.ssid);
-      c.box(b.x, b.y, b.w, b.h, b.r, cur ? Rgb{22, 52, 48} : CARD, 1, cur ? 2 : 0, TEAL);
+      c.box(b.x, b.y, b.w, b.h, b.r, cur ? Rgb{26, 54, 32} : CARD, 1, cur ? 2 : 0, ACCENT);
       fit(c, b.x + 14, b.y + 25, n.ssid, 20, b.w - 44, WHITE, true, LEFT, 0.65f);
       c.dot(b.x + b.w - 18, b.y + 25, 6, cur ? GREEN : barsColour(n.dbm));
       std::string meta = cur ? "Connected" : saved ? "Saved" : barsWord(n.dbm);
       meta += n.secured ? "  \u00b7  WPA" : "  \u00b7  Open";
-      fit(c, b.x + 14, b.y + 53, meta, 15, b.w - 28, cur ? GREEN : saved ? TEAL : SOFT, false, LEFT, 0.7f);
+      fit(c, b.x + 14, b.y + 53, meta, 15, b.w - 28, cur ? GREEN : saved ? WHITE : SOFT, false, LEFT, 0.7f);
     }
     if (pages > 1) {
       char pg[32]; snprintf(pg, sizeof pg, "Page %d of %d", page + 1, pages);
@@ -300,7 +300,7 @@ void Settings::drawWifiHub(Canvas& c) const {
 
   const bool canScan = wifiScanState != "scanning";
   const bool hasSavedOrConn = !wifiSsid.empty() || !savedHome.empty();
-  c.box(WF_SCAN.x, WF_SCAN.y, WF_SCAN.w, WF_SCAN.h, WF_SCAN.r, canScan ? TEAL : KEY);
+  c.box(WF_SCAN.x, WF_SCAN.y, WF_SCAN.w, WF_SCAN.h, WF_SCAN.r, canScan ? ACCENT : KEY);
   c.text(WF_SCAN.x + WF_SCAN.w / 2, WF_SCAN.y + WF_SCAN.h / 2, wifiScanState == "scanning" ? "Scanning\u2026" : "Scan", 21, canScan ? BLACK : FAINT);
   if (hasSavedOrConn) {
     const bool conn = !wifiSsid.empty();
@@ -421,7 +421,7 @@ void Settings::drawBtHub(Canvas& c) const {
 
   if (btPairState == BpBle::PAIR_WORKING) {
     c.box(602, 84, 856, 156, 14, CARD);
-    fit(c, 1030, 144, btPairMsg.empty() ? "Pairing\u2026" : btPairMsg, 26, 800, TEAL, true, MIDDLE, 0.7f);
+    fit(c, 1030, 144, btPairMsg.empty() ? "Pairing\u2026" : btPairMsg, 26, 800, ACCENT, true, MIDDLE, 0.7f);
     c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (btState == "paired") {
     c.box(602, 84, 856, 156, 14, CARD);
@@ -436,7 +436,7 @@ void Settings::drawBtHub(Canvas& c) const {
     c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (btScanState == "scanning") {
     c.box(602, 84, 856, 156, 14, CARD);
-    c.text(1030, 144, "Scanning for BluePilot commas\u2026", 26, TEAL);
+    c.text(1030, 144, "Scanning for BluePilot commas\u2026", 26, ACCENT);
     c.text(1030, 184, "Turn the truck off. On the comma, open Companion \u203a Pair.", 18, SOFT, false);
   } else if (btScan.empty()) {
     c.box(602, 84, 856, 156, 14, CARD);
@@ -451,13 +451,13 @@ void Settings::drawBtHub(Canvas& c) const {
       const BtDevice& d = btScan[(size_t)(start + k)];
       const Box b = netBox(k);
       const bool pairable = d.prio >= 2;
-      c.box(b.x, b.y, b.w, b.h, b.r, pairable ? Rgb{22, 52, 48} : CARD, 1, pairable ? 2 : 0, TEAL);
+      c.box(b.x, b.y, b.w, b.h, b.r, pairable ? Rgb{26, 54, 32} : CARD, 1, pairable ? 2 : 0, ACCENT);
       fit(c, b.x + 14, b.y + 25, d.name, 20, b.w - 44, WHITE, true, LEFT, 0.65f);
-      c.dot(b.x + b.w - 18, b.y + 25, 6, pairable ? TEAL : d.prio == 1 ? GREEN : FAINT);
+      c.dot(b.x + b.w - 18, b.y + 25, 6, pairable ? ACCENT : d.prio == 1 ? GREEN : FAINT);
       const std::string meta = pairable ? "BluePilot \u00b7 Tap for code"
                              : d.prio == 1 ? ("BluePilot \u00b7 " + d.mac)
                              : d.mac;
-      fit(c, b.x + 14, b.y + 53, meta, 15, b.w - 28, pairable ? TEAL : SOFT, false, LEFT, 0.7f);
+      fit(c, b.x + 14, b.y + 53, meta, 15, b.w - 28, pairable ? ACCENT : SOFT, false, LEFT, 0.7f);
     }
     if (pages > 1) {
       char pg[32]; snprintf(pg, sizeof pg, "Page %d of %d", page + 1, pages);
@@ -475,7 +475,7 @@ void Settings::drawBtHub(Canvas& c) const {
     c.text(604, 278, "Tap Forget above to pair with a different comma.", 17, SOFT, false, LEFT);
   } else {
     const bool canScan = btState != "off" && btScanState != "scanning";
-    c.box(BT_SCAN.x, BT_SCAN.y, BT_SCAN.w, BT_SCAN.h, BT_SCAN.r, canScan ? TEAL : KEY);
+    c.box(BT_SCAN.x, BT_SCAN.y, BT_SCAN.w, BT_SCAN.h, BT_SCAN.r, canScan ? ACCENT : KEY);
     c.text(BT_SCAN.x + BT_SCAN.w / 2, BT_SCAN.y + BT_SCAN.h / 2, btScanState == "scanning" ? "Scanning\u2026" : "Scan", 22, canScan ? BLACK : FAINT);
     if (btState == "off" || (btScanState != "scanning" && !btScan.empty() && btScan.size() <= 6))  // else the card says it
       c.text(808, 278, "Turn the truck off. On the comma, open Companion \u203a Pair.", 17, SOFT, false, LEFT);
@@ -559,7 +559,7 @@ void Settings::drawBtCode(Canvas& c) const {
                         : btPairState == BpBle::PAIR_CODE_READY ? "6-digit code on comma"
                         : btPairState == BpBle::PAIR_FAIL       ? btPairMsg
                         : "6-digit code on comma";
-  const Rgb subC = btPairState == BpBle::PAIR_CODE_WAIT  ? TEAL
+  const Rgb subC = btPairState == BpBle::PAIR_CODE_WAIT  ? ACCENT
                  : btPairState == BpBle::PAIR_CODE_READY ? GREEN
                  : btPairState == BpBle::PAIR_FAIL       ? AMBER
                  : SOFT;
@@ -567,7 +567,7 @@ void Settings::drawBtCode(Canvas& c) const {
   for (int i = 0; i < 6; i++) {
     const float bx = 890 + i * 68.0f;
     const bool active = i == (int)typed.size();
-    c.box(bx, 18, 56, 62, 10, FIELD, 1, active ? 2 : 1, active ? TEAL : Rgb{60, 72, 86});
+    c.box(bx, 18, 56, 62, 10, FIELD, 1, active ? 2 : 1, active ? ACCENT : Rgb{60, 72, 86});
     if (i < (int)typed.size()) {
       const char ch[2] = {typed[(size_t)i], 0};
       c.text(bx + 28, 49, ch, 36, WHITE);
@@ -578,7 +578,7 @@ void Settings::drawBtCode(Canvas& c) const {
   for (int k = 0; k < 13; k++) {
     const Box b = btPadKey(k);
     const bool go = k == 11;
-    c.box(b.x, b.y, b.w, b.h, b.r, go && ready ? TEAL : KEY);
+    c.box(b.x, b.y, b.w, b.h, b.r, go && ready ? ACCENT : KEY);
     c.text(b.x + b.w / 2, b.y + b.h / 2, names[k], names[k][1] ? 25 : 42, go ? (ready ? BLACK : FAINT) : WHITE);
   }
 }
@@ -632,11 +632,11 @@ void Settings::drawDeviceHub(Canvas& c) const {
   for (const Box& b : {DEV_MINUS, DEV_PLUS}) { c.box(b.x, b.y, b.w, b.h, b.r, KEY); c.box(b.x + 15, b.y + 23, 26, 6, 3, WHITE); }
   c.box(DEV_PLUS.x + 25, DEV_PLUS.y + 13, 6, 26, 3, WHITE);
   fit(c, 1000, 148, tank, 21, 80, gas ? WHITE : SOFT, true, MIDDLE, 0.6f);
-  button(DEV_EV, "EV", 19, gas ? KEY : TEAL, gas ? WHITE : BLACK);
+  button(DEV_EV, "EV", 19, gas ? KEY : ACCENT, gas ? WHITE : BLACK);
 
   for (const auto& o : CHOICES) {
     const Setting& s = at(o.key);
-    for (int k = 0; k < 2; k++) button(half(o.card, k), s.options[(size_t)k], 19, s.value == k ? TEAL : KEY, s.value == k ? BLACK : WHITE);
+    for (int k = 0; k < 2; k++) button(half(o.card, k), s.options[(size_t)k], 19, s.value == k ? ACCENT : KEY, s.value == k ? BLACK : WHITE);
   }
   button(DEV_RESTART, "Restart this screen", 20, AMBER, BLACK);
 }
@@ -695,7 +695,7 @@ void Settings::openKeyboard(int target, const std::string& title, const std::str
 void Settings::drawKeyboard(Canvas& c) const {
   c.box(584, 4, 888, 312, 18, PANEL);
   fit(c, 602, 39, keyTitle, 20, 214, SOFT, true, LEFT, 0.65f);
-  c.box(824, 14, 488, 50, 10, FIELD, 1, 2, TEAL);
+  c.box(824, 14, 488, 50, 10, FIELD, 1, 2, ACCENT);
   const bool empty = typed.empty();
   const std::string shown = empty ? (keyMin >= 8 ? "8+ characters" : "Type here") : (typed + "|");
   fit(c, 838, 39, shown, 24, 460, empty ? FAINT : WHITE, !empty, LEFT, 0.65f);
@@ -704,7 +704,7 @@ void Settings::drawKeyboard(Canvas& c) const {
   for (const KeyDef& k : keyboardKeys(keyLayer, keyAction.c_str())) {
     const bool done = k.act == 5;
     const bool shiftLit = k.act == 1 && (keyLayer == 1 || keyLayer == 3);
-    const Rgb bg = done ? (ready ? TEAL : Rgb{32, 38, 46}) : shiftLit ? TEAL : KEY;
+    const Rgb bg = done ? (ready ? ACCENT : Rgb{32, 38, 46}) : shiftLit ? ACCENT : KEY;
     const Rgb fg = done ? (ready ? BLACK : FAINT) : shiftLit ? BLACK : WHITE;
     c.box(k.box.x, k.box.y, k.box.w, k.box.h, k.box.r, bg);
     if (k.label) c.text(k.box.x + k.box.w / 2, k.box.y + k.box.h / 2, k.label, k.act == 5 ? 23 : 20, fg);

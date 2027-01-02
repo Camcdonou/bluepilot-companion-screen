@@ -66,29 +66,14 @@ int Drive::presetOf(int v) const {
   for (int i = 0; i < 4; i++) if (amount(zone(), i) == v) return i;
   return -1;
 }
-void Drive::shortcuts(int (&v)[4]) const {
-  if (automatic) {
-    for (int i = 0; i < 4; i++) v[i] = amount(zone(), i);
-  } else {
-    const int c = std::clamp((int)lroundf(set / 5.0f) * 5, 25, 75);
-    for (int i = 0; i < 4; i++) v[i] = c - 5 + i * 5;
-  }
-}
-int Drive::chosen() const {
-  if (automatic) return preset >= 0 && amount(zone(), preset) == offset ? preset : -1;
-  int v[4]; shortcuts(v);
-  for (int i = 0; i < 4; i++) if (v[i] == set) return i;
-  return -1;
-}
+void Drive::shortcuts(int (&v)[4]) const { for (int i = 0; i < 4; i++) v[i] = amount(zone(), i); }
+int Drive::chosen() const { return automatic && preset >= 0 && amount(zone(), preset) == offset ? preset : -1; }
 void Drive::plus(int by) {
-  if (automatic) { offset = std::clamp(offset + by, -5, 15); preset = presetOf(offset); } else set = std::clamp(set + by, 20, 85);
+  if (automatic) { offset = std::clamp(offset + by, -5, 15); preset = presetOf(offset); } else set = std::clamp(set + by, SLOWEST, FASTEST);
 }
-void Drive::pick(int i) {
-  int v[4]; shortcuts(v);
-  if (automatic) { offset = v[i]; preset = i; } else set = v[i];
-}
+void Drive::pick(int i) { offset = amount(zone(), i); preset = i; }
 void Drive::toggleAuto() {
-  if (automatic) set = std::clamp((int)lroundf(wanted()), 20, 85);
+  if (automatic) set = std::clamp((int)lroundf(wanted()), SLOWEST, FASTEST);
   automatic = !automatic;
 }
 
