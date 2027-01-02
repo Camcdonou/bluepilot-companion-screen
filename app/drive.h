@@ -66,7 +66,7 @@ struct Drive {
   bool laneWaits = false;        // for a nudge on the wheel
   bool laneBlocked = false;      // someone is there
   enum Notice { NO_NOTICE, GREEN_LIGHT, LEAD_LEFT } notice = NO_NOTICE;
-  bool reverse = false;
+  bool reverse = false, parked = false;
   float steer = NAN;             // degrees the wheel is turned, left is positive
   bool sensed = false;           // the truck's rear sensors work, and these are what they say:
   int near[4] = {15, 15, 15, 15};  // left corner, left, right, right corner: 14 far to 1 touching, 15 nothing
@@ -131,7 +131,7 @@ struct Drive {
   float bendAt(double at) const;              // the demo's road: 1 / radius, right is positive
   float ms = 0, leadMs = 0;
   bool wasGas = false;
-  double leadAt = -1;
+  double leadAt = -1, lightAt = 0;
   void seeLanes(const Json& model, const Json& map);
   float seen[2] = {0, 0}, trust[2] = {0.1f, 0.1f};  // lanes to the left and right by the camera, and how sure that is
   int count[3] = {0, 0, 1}, maybe[3] = {0, 0, 1};

@@ -80,7 +80,7 @@ void Drive::hear(const Json& answer) {
   hearAlert(a["title"].text.substr(0, 80), a["detail"].text.substr(0, 80), a["status"].text, a["size"].text, a["event"].text);
   notice = s["notice"].text == "greenLight" ? GREEN_LIGHT : s["notice"].text == "leadDepart" ? LEAD_LEFT : NO_NOTICE;
   light = (int)s["light"].value(-1);
-  reverse = s["gear"].text == "reverse";
+  reverse = s["gear"].text == "reverse"; parked = s["gear"].text == "park";
   steer = s["steer_deg"].value();
   hearTruck(s["truck"]);
   const Json& sensors = s["behind"]["near"];
@@ -175,7 +175,7 @@ void Drive::follow(float dt, float silence) {
     wants = does = modelMph = curveIn = NAN;
     why = STEADY; engaged = braking = besideLeft = besideRight = paused = off = nativeOnly = false;
     street.clear(); nextLimit = bendMph = 0; here.known = false;
-    reverse = sensed = crossLeft = crossRight = false; steer = NAN;
+    reverse = parked = sensed = crossLeft = crossRight = false; steer = NAN;
     alert = {}; laneTo = 0; laneWaits = laneBlocked = false; notice = NO_NOTICE;
     lanes.clear(); edges.clear(); path.at.clear();
     truck = said = Truck(); gasFor = slipFor = 0;

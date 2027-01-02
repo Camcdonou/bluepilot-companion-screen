@@ -99,9 +99,9 @@ void Reversing::step(const Drive& d, float dt) {
   left += ((d.reverse && d.crossLeft ? 1 : 0) - left) * k; right += ((d.reverse && d.crossRight ? 1 : 0) - right) * k;
 }
 
-void Reversing::draw(Canvas& c, const Drive& d) const {
-  c.x0 = LEFT_EDGE;
-  for (int x = LEFT_EDGE; x < c.w; x++) {
+// The floor with its squares, a metre each.
+static void drawFloor(Canvas& c) {
+  for (int x = c.x0; x < c.x1; x++) {
     uint32_t* p = c.column(x);
     const bool up = (x - CX + 1240) % 62 == 0;
     for (int y = 0; y < c.h; y++) {
@@ -109,13 +109,14 @@ void Reversing::draw(Canvas& c, const Drive& d) const {
       p[y] = pack({(uint8_t)(30 + t + l), (uint8_t)(34 + t + l), (uint8_t)(41 + t + l)});
     }
   }
-  if (left > 0.02f) drawCrossing(c, -1, left, d.clock);
-  if (right > 0.02f) drawCrossing(c, 1, right, d.clock);
+}
 
+// The four sensors' slices. Gives the closest.
+static int drawSensors(Canvas& c, const int (&near)[4], bool sensed) {
   const std::vector<Cell>* of = cells();
   int close = 15;
   for (int z = 0; z < 4; z++) {
-    const int n = d.sensed ? d.near[z] : 15, at = n < 15 ? std::min(RINGS - 1, n / 2) : RINGS;
+    const int n = sensed ? near[z] : 15, at = n < 15 ? std::min(RINGS - 1, n / 2) : RINGS;
     close = std::min(close, n);
     const uint32_t tone = pack(toneOf(n)), white = 0xffffff;
     if (n < 15) {
@@ -124,13 +125,26 @@ void Reversing::draw(Canvas& c, const Drive& d) const {
     }
     for (const Cell& q : of[z]) {
       uint32_t& p = c.column(q.x)[q.y];
-      p = q.ring < at ? over(p, white, q.cover * (d.sensed ? 21 : 9) >> 8) : over(p, tone, q.cover * (q.ring == at ? 256 : 50) >> 8);
+      p = q.ring < at ? over(p, white, q.cover * (sensed ? 21 : 9) >> 8) : over(p, tone, q.cover * (q.ring == at ? 256 : 50) >> 8);
     }
   }
-  if (std::isfinite(d.steer)) drawPath(c, steer);
+  return close;
+}
+
+static void drawTruck(Canvas& c) {
   const float one[3] = {1, 1, 1};
   const Picture& truck = picture("top");
   c.sprite(truck, CX - truck.w() / 2, 0, truck.w(), truck.h(), one);
+}
+
+void Reversing::draw(Canvas& c, const Drive& d) const {
+  c.x0 = LEFT_EDGE;
+  drawFloor(c);
+  if (left > 0.02f) drawCrossing(c, -1, left, d.clock);
+  if (right > 0.02f) drawCrossing(c, 1, right, d.clock);
+  const int close = drawSensors(c, d.near, d.sensed);
+  if (std::isfinite(d.steer)) drawPath(c, steer);
+  drawTruck(c);
 
   const Rgb card{12, 16, 22};
   char t[16];
@@ -162,4 +176,85 @@ void Reversing::draw(Canvas& c, const Drive& d) const {
   c.text(x + 20, 38, title, 35, tone, true, LEFT);
   c.text(x + 20, 80, say, 24, WHITE, false, LEFT);
   c.x0 = 0;
+}
+
+// ===== someone behind while driving =====
+void Behind::step(const Drive& d, float dt) {
+  clock += dt;
+  const bool may = d.numbers() && !d.parked && !d.reverse;  // when parked there is always something, and reverse has its own picture
+  bool any = false; int close = 15;
+  for (int z = 0; z < 4; z++) {
+    if (may && d.sensed && d.near[z] < 15) { near[z] = d.near[z]; held[z] = 0.6f; }
+    else held[z] = may ? std::max(0.0f, held[z] - dt) : 0;
+    if (!held[z]) near[z] = 15;
+    any |= held[z] > 0; close = std::min(close, near[z]);
+  }
+  seen = any ? seen + dt : 0;
+  const bool show = any && (on > 0.3f || close <= 3 || seen > 0.9f);  // one stray reading, with the time it is held, is gone before that
+  on += ((show ? 1 : 0) - on) * (1 - expf(-dt * 5));
+  if (!show && on < 0.01f) on = 0;
+  for (int s = 0; s < 2; s++) {
+    Side& q = side[s];
+    const int n = std::min(near[s ? 2 : 0], near[s ? 3 : 1]);
+    if (n < 15) { if (q.on < 0.05f) q.near = n; q.near += (n - q.near) * (1 - expf(-dt * 8)); }
+    q.on += ((show && n < 15 ? 1 : 0) - q.on) * (1 - expf(-dt * 7));
+  }
+}
+
+// Each side as far from the bumper as its closest sensor says. They bend around the truck, and fade away from it.
+void Behind::drawBands(Canvas& c, float foot) const {
+  const float middle = 872;
+  for (int s = 0; s < 2; s++) {
+    const Side& q = side[s];
+    if (q.on < 0.02f) continue;
+    const float way = s ? 1 : -1, first = foot + 6 + 46 * std::clamp((q.near - 1) / 10, 0.0f, 1.0f);
+    const bool red = q.near <= 3.5f;
+    const Rgb tone = toneOf((int)lroundf(q.near));
+    const float k = q.on * (red ? 0.88f + 0.12f * cosf(clock * 9.4f) : 1);  // it breathes, and doesn't flash
+    c.glow(middle + way * 50, first + 14, 110, tone, 0.42f * k);
+    static const float fade[2][4] = {{1, 0.58f, 0.34f, 0.2f}, {1, 0.72f, 0.5f, 0.2f}};
+    for (int i = 3; i >= 0; i--) {
+      const float y = first + i * (21 + i * 2.0f), half = 70 + (y - foot) * 0.82f, thick = 13 + (y - foot) * 0.09f;
+      std::array<float, 2> edge[22];
+      for (int j = 0; j <= 10; j++) {
+        const float u = 0.03f + j * 0.097f, bow = half * 0.13f * (1 - u * u), t = thick * (1 - 0.25f * u * u) / 2;
+        edge[j] = {middle + way * u * half, y + bow - t}; edge[21 - j] = {middle + way * u * (half + thick * 0.5f), y + bow + t};
+      }
+      c.shape(edge, 22, tone, k * fade[red][i]);
+    }
+  }
+}
+
+void Behind::drawCard(Canvas& c, float alpha) {
+  alpha *= on;
+  if (alpha < 0.02f) return;
+  const int w = card.w, h = card.h;
+  bool same = true;
+  for (int z = 0; z < 4; z++) same &= small[z] == near[z];
+  const bool going = near[0] + near[1] + near[2] + near[3] == 60 && small[0];  // it fades away as it was
+  if (!same && !going) {  // only when a sensor says something new
+    std::copy_n(near, 4, small);
+    const float scale = 2.06f;  // of the reverse picture, from the tail of the truck to the last ring
+    const int from = CX - (int)(w * scale / 2) - 2, to = CX + (int)(w * scale / 2) + 3;
+    full.x0 = from; full.x1 = to;
+    drawFloor(full); drawSensors(full, near, true); drawTruck(full);
+    for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) {
+      uint32_t sum[3] = {};
+      for (int i = 0; i < 16; i++) {
+        const int fx = CX + (int)floorf((x - w / 2 + (i % 4 + 0.5f) / 4) * scale), fy = std::min(319, 40 + (int)((y + (i / 4 + 0.5f) / 4) * scale));
+        const uint32_t p = full.column(fx)[fy];
+        for (int k = 0; k < 3; k++) sum[k] += p >> (16 - 8 * k) & 255;
+      }
+      card.column(x)[y] = sum[0] / 16 << 16 | sum[1] / 16 << 8 | sum[2] / 16;
+    }
+  }
+  const float r = CARD.r;
+  for (int x = 0; x < w; x++) {
+    uint32_t* p = c.column((int)CARD.x + x) + (int)CARD.y;
+    for (int y = 0; y < h; y++) {
+      const float qx = fabsf(x + 0.5f - w / 2.0f) - w / 2.0f + r, qy = fabsf(y + 0.5f - h / 2.0f) - h / 2.0f + r;
+      const float d = (qx > 0 && qy > 0 ? sqrtf(qx * qx + qy * qy) : std::max(qx, qy)) - r;
+      p[y] = over(p[y], card.column(x)[y], (uint32_t)(std::clamp(0.5f - d, 0.0f, 1.0f) * alpha * 256));
+    }
+  }
 }

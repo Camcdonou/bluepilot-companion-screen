@@ -2,5 +2,6 @@
 #pragma once
 #include "canvas.h"
 #include "drive.h"
+class Behind;
 
-void drawRoad(Canvas& c, const Drive& d, int x0);  // from column x0 to the right edge
+void drawRoad(Canvas& c, const Drive& d, const Behind& behind, int x0);  // from column x0 to the right edge

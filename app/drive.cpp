@@ -165,6 +165,15 @@ void Drive::pretend(float dt) {
   else if (s > 4300 && s < 4370) hearAlert("TAKE CONTROL IMMEDIATELY", "LKAS Fault: Restart the Car", "critical", "full", "steerUnavailable");
   else if (s > 4430 && s < 4500) hearAlert("BRAKE!", "Risk of Collision", "critical", "full", "fcw");
 
+  if (clock < 27) go = 0;  // at a light first, where someone stops close behind
+  sensed = mph < 11.5f;
+  if (sensed && clock > 18.5f) {
+    const float closer = std::min(1.0f, (clock - 18.5f) / 3), off = (float)(along - lightAt) * 1.6f;
+    const int l = (int)lroundf(11 - 6 * closer + off), r = (int)lroundf(13 - 6 * closer + off);
+    near[1] = l > 11 ? 15 : l; near[2] = r > 11 ? 15 : r;
+  }
+  if (clock < 27) lightAt = along;
+
   const float a = std::clamp((go - ms) * 1.1f, -2.4f, 1.3f);
   wants = a; does += (a - does) * std::min(1.0f, dt * 2.2f);
   braking = a < -0.55f;

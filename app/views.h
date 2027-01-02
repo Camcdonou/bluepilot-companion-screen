@@ -30,4 +30,18 @@ class Reversing {  // instead of any view while the truck is in reverse
   int near[4] = {15, 15, 15, 15};
   bool was = false;
 };
+// Someone close behind while driving slowly: bands on the road behind the truck, and the reverse picture, small, in the corner.
+class Behind {
+ public:
+  void step(const Drive& d, float dt);
+  float lift() const { return on; }            // 0 to 1: how far the truck has moved up the road to make room
+  void drawBands(Canvas& c, float foot) const;  // foot: where its rear wheels stand
+  void drawCard(Canvas& c, float alpha);
+  static constexpr Box CARD{1236, 8, 232, 134, 14};  // as wide as the speed limit and the target below it
+ private:
+  float held[4] = {}, seen = 0, on = 0, clock = 0;  // held: seconds that a sensor's last word still counts, as they drop out for a moment
+  int near[4] = {15, 15, 15, 15}, small[4] = {};     // small: what the card was last drawn for
+  struct Side { float near = 15, on = 0; } side[2];  // left and right, smoothly
+  Canvas full{1480, 320}, card{232, 134};
+};
 void viewDots(Canvas& c, int view, bool drove = false);

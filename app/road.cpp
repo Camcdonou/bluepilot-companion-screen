@@ -1,5 +1,6 @@
 #include "road.h"
 #include "team.h"
+#include "views.h"
 
 #include <cstdio>
 
@@ -237,7 +238,7 @@ static void drawBeside(Canvas& c, const Drive& d, const View& v) {
   }
 }
 
-static void drawOnTop(Canvas& c, const Drive& d, const View& v) {
+static void drawOnTop(Canvas& c, const Drive& d, const Behind& behind, const View& v) {
   drawBeside(c, d, v);
   const float n = d.night, lit[3] = {1 - 0.3f * n, 1 - 0.22f * n, 1 - 0.17f * n};
   if (d.lead > 0) {
@@ -247,17 +248,21 @@ static void drawOnTop(Canvas& c, const Drive& d, const View& v) {
     if (n > 0) for (int s = -1; s <= 1; s += 2) c.glow(px + s * w * 0.36f, py - h * 0.52f, w * 0.22f + 2, {255, 40, 30}, n * 0.8f);
   }
   const Picture& t = picture("tina");
-  c.sprite(t, CX - 0.27743f * F, CY - 0.10474f * F, (float)t.w(), (float)t.h(), lit);
+  const float ground = 290, up = 62 * behind.lift(), size = 1 - 0.13f * behind.lift();  // further up the road it is smaller
+  const auto x = [&](float at) { return CX + (at - CX) * size; };
+  const auto y = [&](float at) { return ground + (at - ground) * size - up; };
+  behind.drawBands(c, ground - up);
+  c.sprite(t, x(CX - 0.27743f * F), y(CY - 0.10474f * F), t.w() * size, t.h() * size, lit);
   const float red = d.braking ? 1.25f : 0.34f * n;  // braking is bright, a tail light is not
-  if (red > 0.02f) for (int s = -1; s <= 1; s += 2) { c.glow(CX + s * 44.5f * K, 199 * K, d.braking ? 30 : 20, {255, 40, 30}, red); }
+  if (red > 0.02f) for (int s = -1; s <= 1; s += 2) { c.glow(x(CX + s * 44.5f * K), y(199 * K), d.braking ? 30 : 20, {255, 40, 30}, red); }
 }
 
-void drawRoad(Canvas& c, const Drive& d, int x0) {
+void drawRoad(Canvas& c, const Drive& d, const Behind& behind, int x0) {
   const int was = c.x0;
   c.x0 = x0;
   const Way way = wayAhead(d);
   const View v{way};
   drawSky(c, d, x0);
-  drawGround(c, d, way, x0, [&](Canvas& part) { drawOnTop(part, d, v); });
+  drawGround(c, d, way, x0, [&](Canvas& part) { drawOnTop(part, d, behind, v); });
   c.x0 = was;
 }

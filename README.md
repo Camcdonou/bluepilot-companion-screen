@@ -196,9 +196,14 @@ truck's own four rear sensors, and its cross-traffic alert. Ford gives the senso
 steps no distance, so neither does Tina. The comma joins Tina's hotspot while still in
 Park, so that this is there for backing out.
 
+Below about 12 mph the truck's rear sensors work in Drive too, and then Tina shows who is close behind (`Behind` in `reverse`):
+the truck moves up the road a little, bands behind it come closer on the side where something is, and the top right corner has
+the small reverse picture with all four sensors. Yellow, amber and red are the same steps as in reverse. It's hidden in Park.
+A warning or "Green light" takes the corner from it; the other messages wait. The sensors can't tell a car from a wall.
+
 `python3 stand_in.py` plays the comma for 48 seconds, for trying it without a
 truck: `LIVE=1 COMMA=127.0.0.1 shot <folder> 10 10 10` draws pictures of it. `--off` has sunnypilot off. `--alerts` shows
-BluePilot's alerts one after another.
+BluePilot's alerts one after another. `--behind` has someone stop close behind.
 
 ## Building
 

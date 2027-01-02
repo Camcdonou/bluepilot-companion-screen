@@ -444,7 +444,9 @@ void Panel::news(Reason& r, float dt) {
 void Panel::drawRoadView(Canvas& c, bool onMap) {
   const float roadNight = drive.night;
   if (onMap) drive.night = mapNight;  // the cards on it go along
-  if (onMap) map.draw(c, drive, KEYS, reason > 0.02f ? reasonX() - 10 : WIDE); else drawRoad(c, drive, KEYS);
+  const float free_ = (1 - reason) * (1 - std::max(blockedL, blockedR));  // the corner, for the card of who is behind
+  const float taken = reason > 0.02f ? reasonX() - 10 : tail.lift() * free_ > 0.02f ? Behind::CARD.x - 10 : WIDE;
+  if (onMap) map.draw(c, drive, KEYS, taken); else drawRoad(c, drive, tail, KEYS);
   // someone beside: light from that edge of the road, never over the keys
   c.x0 = KEYS;
   if (blockedL > 0.02f) drawBlocked(c, -1, blockedL, laneFor);
@@ -465,6 +467,7 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
     c.sprite(picture(s ? "blind_right" : "blind_left"), x - w / 2 + (s ? 1 : -1) * (1 - k) * 60, 150 - h / 2, w, h, one, BLACK, 0, k);
   }
   drawNumbers(c);
+  tail.drawCard(c, free_);
   float at = 478;
   if (!drive.street.empty()) {
     const float w = std::min(520.0f, Canvas::width(drive.street.c_str(), 25)) + 40;
@@ -474,7 +477,7 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
   if (drive.mode == Drive::DEMO) { c.box(at, 17, 92, 34, 10, AMBER); c.text(at + 46, 34, "DEMO", 21, BLACK); at += 102; }
   const auto chip = [&](const std::string& s, Rgb k) {  // the message goes before them
     const float w = Canvas::width(s.c_str(), 23) + 30;
-    if (at + w > (reason > 0.02f ? reasonX() - 10 : 1460)) return;
+    if (at + w > std::min(taken, 1460.0f)) return;
     c.box(at, 12, w, 44, 13, {10, 14, 18}, 0.72f - 0.3f * drive.night); c.text(at + w / 2, 34, s.c_str(), 23, k);
     at += w + 10;
   };
@@ -648,7 +651,7 @@ void Panel::shift(float dt) {
     if (inReverse) toView(0, 0); else toView(groupBefore, rowBefore);
     finger = dragging = false;
   }
-  back.step(drive, dt);
+  back.step(drive, dt); tail.step(drive, dt);
   if (inReverse || drive.mode != Drive::LOST) backing += ((inReverse ? 1 : 0) - backing) * (1 - expf(-dt * 14)); else backing = 0;
   if (fabsf((inReverse ? 1 : 0) - backing) < 0.01f) backing = inReverse;
 }
@@ -707,7 +710,10 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   const bool redL = drive.laneBlocked && drive.laneTo < 0, redR = drive.laneBlocked && drive.laneTo > 0;
   laneFor = drive.laneTo ? laneFor + dt : 0;
   ease(blockedL, redL); ease(blockedR, redR);
-  ease(sideL, drive.besideLeft && !redL); ease(sideR, drive.besideRight && !redR); ease(reason, explain(dt));
+  ease(sideL, drive.besideLeft && !redL); ease(sideR, drive.besideRight && !redR);
+  const bool says_ = explain(dt), waits = says_ && routine() && tail.lift() > 0.02f;
+  ease(reason, says_ && !waits);
+  if (waits && reason < 0.02f) shownFor = READING;  // nobody sees it, so nothing has to wait for it either
   if (!orders.note.empty()) { told(orders.note, 4); orders.note.clear(); }
   note = std::max(0.0f, note - dt);
   for (Page& p : viewPages) p.age += dt;

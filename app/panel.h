@@ -97,6 +97,7 @@ class Panel {
   bool lostIt = false;         // the comma went away on the road: no show then, it would only distract
   float cats = 0;              // seconds that the garage has been in sight
   Reversing back;
+  Behind tail;                 // someone close behind, while driving
   float backing = 0;           // 0 up to 1 when the reverse picture has taken over
   bool inReverse = false;
   int groupBefore = 0, rowBefore = 0;
@@ -113,6 +114,7 @@ class Panel {
   enum { NOTHING, GONE, WARNING, OFF, PAUSED, SAYS, LANE_, NOTICE, CURVE, CAR, ROAD_, SHARP, NEXT, LIMIT };
   static constexpr float READING = 6;  // seconds that it stays at least
   bool explain(float dt);      // which one to show; false: none
+  bool routine() const { return why.kind > NOTICE; }  // it can wait while someone is close behind
   void says(Reason& r, const Drive::Alert& a) const;  // BluePilot's own words on it
   void news(Reason& r, float dt);  // what there is to tell now; kind NOTHING: nothing
   float shownFor = 0;
