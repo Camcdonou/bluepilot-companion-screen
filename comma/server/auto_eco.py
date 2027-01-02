@@ -40,9 +40,10 @@ class AutoEco:
     def __init__(self, messaging, on_path=ON_PATH, offroad_path=OFFROAD_PATH):
         self.messaging, self.on_path, self.offroad_path = messaging, on_path, offroad_path
         self.stage = "idle"
+        self.note = ""             # how the last start went; A-ICBM's state has it as auto_eco
         self.off_since = None      # None: the truck is on, or not known yet
         self.next_look = -1e9
-        self.started = self.since = 0.0
+        self.now = self.started = self.since = 0.0
         self.sock = None
         self.seen_still, self.speed = False, None  # m/s
         self.release = None        # (when, frame) that ends the press on its way
@@ -53,6 +54,7 @@ class AutoEco:
 
     def step(self, now, link, sending, speed=None):
         """sending: A-ICBM may press buttons. speed: what A-ICBM knows, too late to be of use here. Never raises."""
+        self.now = now
         try:
             self._release(now, link)
             self._watch_truck(now)
@@ -97,12 +99,8 @@ class AutoEco:
                         self.speed = (d[6] << 8 | d[7]) * 0.01 / 3.6
 
     def _go(self, now, link, sending):
-        if not sending:
-            if now - self.started >= SETTLE_S:
-                self._stop("sunnypilot or A-ICBM is off")
-            return
         if now - self.started > GIVE_UP_S:
-            return self._stop("the truck was not ready")
+            return self._stop("the truck was not ready" if sending else "sunnypilot or A-ICBM is off")
         if self.speed is not None and not self.seen_still:
             if self.speed > 1.0:
                 return self._stop("already driving")  # the comma came up in the middle of a drive
@@ -110,12 +108,16 @@ class AutoEco:
         heard_t, button = link.for_screen.get(BUTTON_ADDR, (-1e9, b""))
         if len(button) == 8 and button[BUTTON_BYTE] & BUTTON_BITS:
             return self._stop("the driver pressed the button")
+        if self.stage == "wait" and self.said is not None and self.said[1] == MODE_MENU:
+            return self._stop("the driver is choosing")
+        if not sending:  # A-ICBM takes about 10 s to know the truck again after a start
+            return None if self.stage == "wait" else self._stop("A-ICBM stopped sending")
         if self.said is None or now - self.said_t > FRESH_S:
             return self._stop("lost the drive mode") if self.stage != "wait" else None
         mode, menu, choosing = self.said
 
         if self.stage == "wait":
-            if menu == MODE_MENU or choosing:
+            if choosing:
                 return self._stop("the driver is choosing")
             if now - self.started < SETTLE_S or not self.seen_still:
                 return
@@ -171,4 +173,5 @@ class AutoEco:
     def _stop(self, why):
         if self.stage != "idle":
             print(f"[AUTO-ECO] {why}", flush=True)
+            self.note = f"{why}, {self.now - self.started:.0f} s after the start"
         self.stage, self.sock = "idle", None

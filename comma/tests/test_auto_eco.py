@@ -167,10 +167,37 @@ class AutoEcoTest(unittest.TestCase):
     def test_sunnypilot_off(self):
         k = Truck()
         k.sending = False
-        k.run(30)
+        k.run(31)
         k.sending = True  # turned on later: not in the middle of a drive
         k.run(60)
         self.assertEqual(k.sent, [])
+        self.assertIn("is off", k.eco.note)
+
+    def test_aicbm_knows_the_truck_only_after_10_s(self):
+        k = Truck()
+        k.sending = False
+        k.run(11)
+        self.assertEqual(k.sent, [])
+        k.sending = True
+        k.speed = 5.0  # it stood still first
+        k.run(20)
+        self.assertEqual(k.mode, 6)
+        self.assertLess(k.presses()[1], 13.0)
+        self.assertRegex(k.eco.note, "^in Eco, 1[345] s after")
+
+    def test_the_driver_is_heard_during_that_wait(self):
+        for what in ("menu", "button"):
+            k = Truck()
+            k.sending = False
+            k.run(5)
+            if what == "menu":
+                k.press()
+            else:
+                k.link.for_screen[0x081] = (k.t, bytes.fromhex("0000100500000000"))
+            k.run(6.5)
+            k.sending = True
+            k.run(40)
+            self.assertEqual(k.sent, [], what)
 
     def test_the_comma_comes_up_while_driving(self):
         k = Truck()

@@ -368,6 +368,7 @@ class Link:
             },
             "prebrake": None if not probe else {"a_req": probe.get("a_req"), "suppressed": probe.get("suppressed")},
             "light": self._light[1] if snap.now - self._light[0] <= 10.0 else None,
+            "auto_eco": getattr(self.auto_eco, "note", None),
             "control": {
                 "enabled": True,
                 "paused": self.paused,
