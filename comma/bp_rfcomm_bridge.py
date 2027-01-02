@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""Optional Tier 2 Bluetooth RFCOMM companion bridge for BluePilot 8 (channel 22).
+"""The comma's end of the screen's Bluetooth link, next to BluePilot 8's own.
 
-Runs completely outside /data/openpilot (e.g. /data/companion-bt/bp_rfcomm_bridge.py) with
-no packages of its own: BluePilot's live feed, and the cryptography package it ships with.
+A Bluetooth LE channel (L2CAP, number 128) that carries JSON requests and answers. install.sh puts it in
+/data/companion-bt as the service bp-companion-rfcomm; the name is from when it used RFCOMM. It needs no packages of its
+own: only BluePilot's live feed, and the cryptography package BluePilot ships with.
 
-Modes:
-  1. Bridge mode (automatic when a local companion HTTP server is listening on 127.0.0.1:8099):
-     Forwards newline-delimited JSON RPCs over Bluetooth RFCOMM channel 22 straight to
-     http://127.0.0.1:8099 (/state, /settings, /settings/values, /control) — unlocking full
-     A-ICBM controls, Ford/vehicle CAN gauges, reverse sensors, and offline map over Bluetooth.
-  2. Standalone BluePilot mode (when no local HTTP server is running):
-     Only what BluePilot itself knows, which is most of it.
-
-The drive (speed, lanes, lead, limits, blind spots, steering...) comes from BluePilot's own reader in both, the one its
-phone app uses. Only what BluePilot doesn't have comes from the HTTP server: A-ICBM, the truck's gauges and the map.
+The drive (speed, lanes, lead, limits, blind spots, steering...) comes from BluePilot's own reader, the one its phone
+app uses. What BluePilot doesn't have comes from our server (server/companion_server.py, on 127.0.0.1:8099): A-ICBM, the
+truck's gauges, the map and the settings. Without that server the screen still gets the drive.
 
 The link is locked with the screen's BluePilot pairing (see Keys).
 """
@@ -35,7 +29,7 @@ import urllib.request
 import zlib
 from typing import Any
 
-BRIDGE_VERSION = "0.7.1"
+BRIDGE_VERSION = "0.7.2"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -508,7 +502,7 @@ def serve_tcp(port: int, upstream: UpstreamHttp, feed: BluePilotFeed, keys: Keys
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
     srv.listen(2)
-    print(f"[bp-rfcomm] TCP bench mode on 127.0.0.1:{port} (upstream={upstream.base})", flush=True)
+    print(f"[bp-bt] TCP bench mode on 127.0.0.1:{port} (upstream={upstream.base})", flush=True)
     try:
         while True:
             conn, peer = srv.accept()

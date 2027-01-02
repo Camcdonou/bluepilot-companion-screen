@@ -24,7 +24,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.7.1"
+INSTALLER_VERSION="0.7.2"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
@@ -277,7 +277,7 @@ for p in ("/VERSION", "/etc/agnos-version"):
             pass
 
 if os_name != "Linux":
-    errors.append(f"Unsupported OS '{os_name}': comma RFCOMM bridge requires Linux.")
+    errors.append(f"Unsupported OS '{os_name}': the Bluetooth link requires Linux.")
 
 if sys.version_info < (3, 8):
     errors.append(f"Python {py_ver} is too old; Python >= 3.8 is required.")
@@ -346,7 +346,7 @@ if op_installed:
         or os.path.isdir(os.path.join(op_dir, "system", "bluetooth"))
     )
     if not native_ble:
-        warnings.append("BluePilot 8 native BLE directory not found; RFCOMM bridge still works with companion_server.py or cereal.")
+        warnings.append("This BluePilot has no Bluetooth of its own (BluePilot 8 does), so the screen can't be paired.")
 else:
     warnings.append(f"{op_dir} not found (not a standard comma layout).")
 
@@ -360,7 +360,7 @@ if upstream:
         upstream_ok = False
 
 if not upstream_ok and not cereal_ok:
-    warnings.append("Neither local companion_server.py (8099) nor openpilot cereal is reachable right now.")
+    warnings.append("BluePilot's live data can't be read right now. Normal if it is still building or starting.")
 
 # Installed add-on inspection
 inst_script = os.path.join(dest, "bp_rfcomm_bridge.py")
@@ -553,13 +553,13 @@ print_summary() {
     printf '  %-18s %s\n' "BluePilot:" "Not found at $OPENPILOT_DIR"
   fi
   if [ "$upstream_ok" = "1" ]; then
-    printf '  %-18s %s\n' "Bridge mode:" "Full bridge (companion_server.py @ $UPSTREAM)"
+    printf '  %-18s %s\n' "The screen gets:" "the drive, A-ICBM, gauges, map and settings"
   elif [ "$cereal_ok" = "1" ]; then
-    printf '  %-18s %s\n' "Bridge mode:" "Standalone BluePilot 8 (read-only cereal telemetry)"
+    printf '  %-18s %s\n' "The screen gets:" "the drive only, until our server runs"
   else
-    printf '  %-18s %s\n' "Bridge mode:" "Standby (auto-detects companion_server.py or cereal at runtime)"
+    printf '  %-18s %s\n' "The screen gets:" "nothing yet"
   fi
-  printf '  %-18s %s (RFCOMM ch %s)\n' "Bluetooth:" "$([ "$bt_ad" = "1" ] && echo "hci0 present" || echo "hci0 not up yet")" "$CHANNEL"
+  printf '  %-18s %s (LE channel %s)\n' "Bluetooth:" "$([ "$bt_ad" = "1" ] && echo "hci0 present" || echo "hci0 not up yet")" "$CHANNEL"
   if [ "$inst" = "1" ]; then
     printf '  %-18s v%s (%s)\n' "Installed add-on:" "${inst_ver:-unknown}" "$([ "$active" = "1" ] && echo "service active" || echo "service stopped")"
   else
@@ -737,7 +737,7 @@ retire_old_start() {
 bridge_unit() {
   cat <<EOF
 [Unit]
-Description=BluePilot Companion Screen Bluetooth RFCOMM Bridge
+Description=BluePilot Companion Screen Bluetooth link
 After=bluetooth.service btattach.service network.target
 
 [Service]
