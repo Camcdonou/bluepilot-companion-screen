@@ -203,6 +203,7 @@ int main() {
       settings.open("/data/tina/settings");
       if (!settings.get("wake")) panel.skipWake();
       tank.open("/data/tina/tank");
+      settings.flags.open("/data/tina/flags");
       printf("map: %s\n", panel.map.open("/data/tina/map") ? "there" : "none");
       printf("the lamp is %s\n", lamp.open("/data/tina/lamp") ? "ours to dim" : "left alone");
     }
@@ -236,8 +237,6 @@ int main() {
       settings.btPairCode.clear();
     }
     if (settings.btForgetAsked) { settings.btForgetAsked = false; link.forgetBle(); run("tina-bt", "forget"); }
-    if (settings.btBookmarkAsked) { settings.btBookmarkAsked = false; link.bookmarkBle(); }
-    if (std::string bm; link.takeBookmarkNote(bm)) settings.tell(bm);
     if (settings.nameChanged) {
       settings.nameChanged = false;
       const std::string slug = Settings::hostSlug(settings.deviceName);
@@ -265,10 +264,10 @@ int main() {
     const float dt = (float)std::min(0.1, at - last);
     last = at;
     if (settings.get("demo") != demo) { demo = !demo; drive = Drive(); history = History(); }  // never one mixed with the other
-    if (demo) drive.pretend(dt);
+    if (demo) { drive.pretend(dt); settings.btBookmarkAsked = settings.flags.markAsked = false; }
     else {
       if (link.take(heard)) {
-        if (drive.mode != Drive::LIVE && drive.away > 600) history = History();  // another drive
+        if (drive.mode != Drive::LIVE && drive.away > 600) { history = History(); settings.flags.newDrive(); }  // another drive
         drive.hear(heard);
         panel.orders.hear(heard);
       }

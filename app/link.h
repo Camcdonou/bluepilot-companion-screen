@@ -35,8 +35,11 @@ class Link {
     ble.pair(mac, name, digits, deviceName);
   }
   void forgetBle() { ble.forget(); rfcomm.forget(); }
-  void bookmarkBle() { ble.bookmark(); }
-  bool takeBookmarkNote(std::string& out) { return ble.takeBookmarkNote(out); }
+  void bookmark() { if (rfcomm.alive()) rfcomm.mark(); else ble.bookmark(); }  // in the comma's recording of the drive
+  int takeMark();                  // 1 done, -1 it didn't work, 0 nothing to say
+  void closely(bool close) { rfcomm.closely(close); }
+  bool takeMachine(Json& out) { return rfcomm.takeMachine(out); }  // how the comma itself is doing; null: its add-on doesn't say
+  bool addOn() const { return rfcomm.alive(); }
   bool bleLive() const { return ble.live(); }
   BpBle::PairStatus blePairStatus() const { return ble.pairStatus(); }
  private:

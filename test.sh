@@ -220,7 +220,7 @@ try:
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
     c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
     r3 = json.loads(c.recv(4096).decode().splitlines()[0])
-    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.8.0"
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.9.0"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
@@ -245,6 +245,39 @@ class Feed: state = staticmethod(lambda: d)
 class Ours: call = staticmethod(lambda op, body: (200, {"state": {"alert": {"title": "old"}, "target_mph": 40}, "age_s": 0.1}))
 s = b.whole_state(Ours, Feed)[1]["state"]
 assert s["alert"] is d["alert"] and s["target_mph"] == 40
+PY'
+
+ok "the add-on passes on how the comma is doing, and its bookmark" 'python3 -B - "$here/comma/bp_rfcomm_bridge.py" << "PY"
+import importlib.util, json, sys, types
+from types import SimpleNamespace as N
+spec = importlib.util.spec_from_file_location("bridge", sys.argv[1]); b = importlib.util.module_from_spec(spec); sys.modules["bridge"] = b; spec.loader.exec_module(b)
+clock = [100.0]; b.time = N(monotonic=lambda: clock[0])
+nan = float("nan")
+said = lambda **more: N(**{**dict(cpuUsagePercent=[43, 11], gpuUsagePercent=7, memoryUsagePercent=49, cpuTempC=[61.26, 64.0], gpuTempC=[], memoryTempC=nan, maxTempC=71.0,
+                          fanSpeedPercentDesired=30, thermalStatus="ok", deviceType="mici"), **more})
+class Source:
+    latest = {}
+    def __init__(self, services): assert services == ("deviceState",)
+    def poll(self): pass
+feed = b.BluePilotFeed(); c = b.CommaItself(feed)
+feed._failed = True
+assert c.read()[0] == 501 and c.bookmark()[0] == 404                # a BluePilot without any of this
+feed._make = Source
+assert c.read()[0] == 503                                           # not a word yet
+Source.latest["deviceState"] = said()
+code, d = c.read()
+assert code == 200 and d["cores"] == [43, 11] and d["cpu_c"] == 64.0 and d["stops_c"] == 100 and d["heat"] == 0, d
+assert "gpu_c" not in d and "memory_c" not in d; json.dumps(d, allow_nan=False)
+clock[0] += 5; assert c.read()[0] == 503                            # it stopped: nothing old passes for now
+Source.latest["deviceState"] = said(deviceType="tizi", thermalStatus="overheated"); d = c.read()[1]
+assert d["stops_c"] == 96 and d["heat"] == 1
+Source.latest["deviceState"] = N(); assert c.read()[0] == 501       # a BluePilot that changed
+asked = []
+for name in ("bluepilot", "bluepilot.system", "bluepilot.system.bluetooth"): sys.modules[name] = types.ModuleType(name)
+assert c.bookmark()[0] == 404
+sys.modules["bluepilot.system.bluetooth"].phone_bookmark = N(request=lambda: asked.append(1) or len(asked) < 2)
+assert c.bookmark()[0] == 200 and c.bookmark()[0] == 200 and len(asked) == 1  # one for one moment
+clock[0] += 3; assert c.bookmark()[0] == 500
 PY'
 
 # --- the add-on's lock: only a device paired with BluePilot, once one has been here ---
@@ -326,7 +359,7 @@ assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enab
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.9.0"
 assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
 assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
@@ -339,7 +372,7 @@ assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_rel
 open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "upgrade"
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.9.0"
 
 # 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
 bad_src = os.path.join(tmp, "bad_src")
@@ -347,7 +380,7 @@ shutil.copytree(src_dir, bad_src, dirs_exist_ok=True)
 open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
 rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
 assert rc == 3 and not d["ok"] and not d["compatible"]
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.9.0"
 
 # 7. Headless uninstall removes add-on & unit while leaving openpilot intact
 rc, d = run("--headless", "--uninstall", "--json")

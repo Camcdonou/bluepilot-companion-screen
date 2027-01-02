@@ -76,6 +76,10 @@ void Panel::down(float x, float y) {
   } else if (held < 0 && open) press.on = press.down = settings.buttonAt((int)lroundf(sets.at), x, y, press.box);
   press.asking = settings.asking();
   if (held == PAUSE && !drive.sunny) { more = false; return; }  // the key says Simple then
+  if (held == PAUSE && flagKey() >= 0) {
+    if (!drive.numbers()) told("These wake up when the comma is there"); else if (!settings.flags.tap(drive)) told("Still saving the last one"); else settings.flagged();
+    return;
+  }
   if (held >= 0 && held != NUMBER && held != MENU) if (const char* why = cannot(held)) { told(why); return; }
   if (held < 0) {
     finger = true; dragging = false; swipe = 0; fromX = lastX = x; fromY = y; way = SIDEWAYS; fromAt = open ? sets.at : views.at; lastMoved = clock;
@@ -121,6 +125,17 @@ void Panel::talk(Link& link, float dt) {
 
   Menu& m = settings.menu;
   Json j;
+  link.closely(open && settings.commaOpen());
+  if (link.takeMachine(j)) settings.machine.hear(j);
+  if (settings.btBookmarkAsked) {
+    settings.btBookmarkAsked = false;
+    if (drive.mode == Drive::LIVE) { link.bookmark(); markAsked = true; } else told("Bookmarks work while driving");
+  }
+  if (settings.flags.markAsked) { settings.flags.markAsked = markAsked = false; link.bookmark(); }
+  if (const int mark = link.takeMark()) {
+    settings.flags.marked(mark > 0);
+    if (markAsked) { markAsked = false; told(mark > 0 ? "Drive moment bookmarked" : "The comma didn't take the bookmark"); }
+  }
   link.watch(open);
   if (link.takeMenu(j)) { if (!settings.asking()) settings.forget(); m.read(j); }
   if (link.takeValues(j)) m.hear(j);
@@ -141,7 +156,7 @@ const char* Panel::cannot(int key) const {
   if (const char* why = pinProblem(pin)) return why;
   if (drive.off) return "A-ICBM is turned off";
   if (key == PAUSE || key == AUTO) return nullptr;
-  if (drive.paused) return "A-ICBM is paused: tap Pause to go on";
+  if (drive.paused) return "A-ICBM is paused: tap PAUSED to go on";
   if (!drive.automatic && !drive.set && key < FIRST) return "Set a cruise speed first";
   return nullptr;
 }
@@ -233,6 +248,17 @@ static const char* signedText(int v, char (&t)[16]) {
   return t;
 }
 
+int Panel::flagKey() const {  // while A-ICBM is paused this key has to start it again
+  if (!settings.get("flag") || !drive.sunny || drive.paused) return -1;
+  return settings.flags.saving() ? 1 + (int)(settings.flags.done() * 30) : 0;
+}
+
+static void flagIcon(Canvas& c, float x, float y, Rgb k) {
+  c.box(x - 15, y - 22, 5, 46, 2, k);
+  const float cloth[4][2] = {{x - 10, y - 20}, {x + 18, y - 20}, {x + 18, y + 4}, {x - 10, y + 4}};
+  c.quad(cloth, k);
+}
+
 void Panel::drawKeys(Canvas& c, bool onlyMenu) {
   if (onlyMenu) c.box(8 + 4 * STEP - 2, HALF + 2, KEY_W + 4, 154, 0, BLACK); else c.fill(0, KEYS, BLACK);
   char t[24], n[16];
@@ -268,6 +294,10 @@ void Panel::drawKeys(Canvas& c, bool onlyMenu) {
     c.box(x - 23, 100, 46, 10, 5, lit ? BLACK : Rgb{46, 54, 64});
     if (!drive.sunny) { x = key(PAUSE, {228, 234, 240}); c.text(x, 68, "Simple", 23, BLACK); c.text(x, 104, "screen", 17, BLACK, false); }
     else if (drive.paused) { x = key(PAUSE, RED); c.text(x, 64, "PAUSED", 19, WHITE); c.text(x, 104, "tap to go", 16, WHITE, false); }
+    else if (const int f = flagKey(); f > 0) {
+      x = key(PAUSE, AMBER); flagIcon(c, x, 60, BLACK); c.text(x, 104, "Saving", 20, BLACK);
+      c.box(x - 30, 124, 60, 8, 4, {150, 98, 10}); c.box(x - 30, 124, std::max(8, f * 2 - 2), 8, 4, BLACK);
+    } else if (!f) { x = key(PAUSE, KEY); flagIcon(c, x, 62, WHITE); c.text(x, 116, "Flag", 21, WHITE); }
     else { x = key(PAUSE, KEY); c.box(x - 17, 42, 11, 42, 3, WHITE); c.box(x + 6, 42, 11, 42, 3, WHITE); c.text(x, 116, "Pause", 21, WHITE); }
 
     int v[4]; drive.shortcuts(v);
@@ -339,7 +369,7 @@ bool Panel::explain(float dt) {
     why = r;
     return true;
   }
-  const bool over_ = why.kind == GONE || why.kind == WARNING || why.kind == OFF || why.kind == PAUSED || why.kind == SAYS || why.kind == LANE_ || why.kind == NOTICE;  // these aren't true any more when they end
+  const bool over_ = why.kind == GONE || why.kind == WARNING || why.kind == OFF || why.kind == PAUSED || why.kind == SAYS || why.kind == LANE_ || why.kind == FLAGGED || why.kind == NOTICE;  // these aren't true any more when they end
   if (showing && !over_ && shownFor < READING && r.urgent <= why.urgent) {  // time to read it, told as what it was
     if (why.kind == CURVE || why.kind == CAR || why.kind == ROAD_) {
       snprintf(why.title, sizeof why.title, why.kind == CURVE ? "Slowed for a curve" : why.kind == CAR ? "Slower car ahead" : "Slowed for the road");
@@ -385,6 +415,9 @@ void Panel::news(Reason& r, float dt) {
   } else if (w.id) {
     r.kind = WARNING; r.urgent = 4;
     snprintf(r.title, sizeof r.title, "%s", w.title.c_str()); snprintf(r.one, sizeof r.one, "%s", w.text.c_str()); snprintf(r.two, sizeof r.two, "Tap to hide");
+  } else if (settings.flags.told() > 0) {
+    r.colour = AMBER; r.kind = FLAGGED; r.urgent = 3;
+    snprintf(r.title, sizeof r.title, "Flagged"); snprintf(r.one, sizeof r.one, "%s", settings.flags.all.front().line().c_str()); snprintf(r.two, sizeof r.two, "%s", settings.flags.kept());
   } else if (drive.off) {
     r.colour = RED; r.kind = OFF; r.urgent = 3;
     snprintf(r.title, sizeof r.title, "A-ICBM is off");
@@ -669,6 +702,9 @@ void Panel::draw(Canvas& c, float dt, const Health& health) {
     open = finger = dragging = false; raised = rising = 0; settings.forget();  // what was open belongs to the other
     press.on = false; held = -1;
   }
+  settings.flags.step(drive, dt);
+  if (drive.mode == Drive::DEMO) settings.machine = Machine(); else settings.machine.step(dt);
+  history.hot(settings.machine.nearly, settings.machine.hottest, settings.machine.stops);
   shift(dt);
   if (plain) drawPlain(c, dt); else drawAll(c, dt, health);
   alerts.step(drive, dt);
@@ -795,16 +831,16 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
     const float a = std::min(1.0f, note / 0.4f), w = Canvas::width(noteText.c_str(), 19, false) + 48;
     c.box(967 - w / 2, 252, w, 48, 12, {10, 14, 18}, 0.92f * a, 2, EDGE); c.text(967, 276, noteText.c_str(), 19, WHITE, false, MIDDLE, a);
   }
-  const int now[11] = {drive.automatic, drive.offset, drive.set, drive.paused, (int)drive.limit * Drive::ZONES + drive.zone(), drive.mode, drive.chosen(), orders.busy(), pin == Link::RIGHT && !drive.off && drive.sunny, drive.sunny, open};
+  const int now[12] = {drive.automatic, drive.offset, drive.set, drive.paused, (int)drive.limit * Drive::ZONES + drive.zone(), drive.mode, drive.chosen(), orders.busy(), pin == Link::RIGHT && !drive.off && drive.sunny, drive.sunny, flagKey(), open};
   if (memcmp(now, drawn, sizeof now)) {
-    const bool swap = now[10] != drawn[10] || now[9] != drawn[9] || now[0] != drawn[0] || now[3] != drawn[3];  // a key that turns into another
-    const bool onlyMenu = !memcmp(now, drawn, sizeof now - sizeof now[10]);
+    const bool swap = now[11] != drawn[11] || (now[10] < 0) != (drawn[10] < 0) || (now[10] > 0) != (drawn[10] > 0) || now[9] != drawn[9] || now[0] != drawn[0] || now[3] != drawn[3];  // a key that turns into another
+    const bool onlyMenu = !memcmp(now, drawn, sizeof now - sizeof now[11]);
     memcpy(drawn, now, sizeof now);
     if (swap) { std::copy_n(keys.px.get(), (size_t)KEYS * TALL, keysBefore.px.get()); keyBlend = 0; }
     drawKeys(keys, onlyMenu);
     if (!onlyMenu && drive.mode != Drive::DEMO && !now[8]) {  // they can't do anything now
       const uint32_t left = drive.mode == Drive::LIVE ? 150 : 90;
-      for (int x = 0; x < (drive.sunny ? KEYS : (int)(8 + 4 * STEP - 4)); x++) {  // but Simple can
+      for (int x = 0; x < (drive.sunny && (drive.mode != Drive::LIVE || now[10] < 0) ? KEYS : (int)(8 + 4 * STEP - 4)); x++) {  // but Simple can, and Flag
         uint32_t* p = keys.column(x);
         for (int y = 0; y < (x > 8 + 4 * STEP - 4 ? (int)HALF : TALL); y++) p[y] = over(0, p[y], left);
       }

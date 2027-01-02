@@ -92,20 +92,7 @@ void BpBle::forget() {
 }
 
 void BpBle::bookmark() {
-  if (!isLive) {
-    std::lock_guard<std::mutex> l(m);
-    bookmarkNote = "Bookmark works while driving with BluePilot BLE";
-    return;
-  }
-  bookmarkReq = true;
-}
-
-bool BpBle::takeBookmarkNote(std::string& out) {
-  std::lock_guard<std::mutex> l(m);
-  if (bookmarkNote.empty()) return false;
-  out = std::move(bookmarkNote);
-  bookmarkNote.clear();
-  return true;
+  if (isLive) bookmarkReq = true; else markSaid = -1;
 }
 
 BpBle::PairStatus BpBle::pairStatus() const {
@@ -788,6 +775,17 @@ void BpBle::loop() {
       }
     };
 
+    bookmarkReq = false;
+    const auto sendMark = [&]() {  // only while driving: a parked session has something else under 12
+      if (!bookmarkReq.exchange(false)) return false;
+      BpBytes plain;
+      Json said;
+      const bool ok = bpExchange(bus, charPath, cipher, seq, 12, 0, {}, plain) &&
+                      Json::parse(std::string((const char*)plain.data(), plain.size()), said) && said["ok"].yes(false);
+      markSaid = ok ? 1 : -1;
+      return true;
+    };
+
     if (driving) {
       // Driving live session (live.py): ping, fetch onroad settings, poll op 1 at 10 Hz
       BpBytes pingPlain;
@@ -827,19 +825,7 @@ void BpBle::loop() {
             nextLinkCheck = t + 2.0;
             if (!deviceStillConnected(bus, devPath)) break;
           }
-          if (bookmarkReq.exchange(false)) {
-            BpBytes bmPlain;
-            Json bmJson;
-            std::string msg = "Could not bookmark right now";
-            if (bpExchange(bus, charPath, cipher, seq, 12, 0, {}, bmPlain) &&
-                Json::parse(std::string((const char*)bmPlain.data(), bmPlain.size()), bmJson)) {
-              if (bmJson["ok"].yes(false)) msg = "Drive moment bookmarked";
-              else if (!bmJson["error"].text.empty()) msg = bmJson["error"].text;
-            }
-            std::lock_guard<std::mutex> l(m);
-            bookmarkNote = msg;
-            nextKeepAlive = t + 45.0;
-          }
+          if (sendMark()) nextKeepAlive = t + 45.0;
           if (t >= nextKeepAlive) sendKeepAlive(nextKeepAlive);
           std::this_thread::sleep_for(std::chrono::milliseconds(150));
           continue;
@@ -889,18 +875,7 @@ void BpBle::loop() {
         }
 
         const double t = monoNow();
-        if (bookmarkReq.exchange(false)) {
-          BpBytes bmPlain;
-          Json bmJson;
-          std::string msg = "Could not bookmark right now";
-          if (bpExchange(bus, charPath, cipher, seq, 12, 0, {}, bmPlain) &&
-              Json::parse(std::string((const char*)bmPlain.data(), bmPlain.size()), bmJson)) {
-            if (bmJson["ok"].yes(false)) msg = "Drive moment bookmarked";
-            else if (!bmJson["error"].text.empty()) msg = bmJson["error"].text;
-          }
-          std::lock_guard<std::mutex> l(m);
-          bookmarkNote = msg;
-        }
+        sendMark();
         if (!liveEnabled) {
           if (t >= nextPing) {
             nextPing = t + 3.0;
@@ -976,19 +951,6 @@ void BpBle::loop() {
           if (t >= nextLinkCheck) {
             nextLinkCheck = t + 2.0;
             if (!deviceStillConnected(bus, devPath)) break;
-          }
-          if (bookmarkReq.exchange(false)) {
-            BpBytes bmPlain;
-            Json bmJson;
-            std::string msg = "Could not bookmark right now";
-            if (bpExchange(bus, charPath, cipher, seq, 12, 0, {}, bmPlain) &&
-                Json::parse(std::string((const char*)bmPlain.data(), bmPlain.size()), bmJson)) {
-              if (bmJson["ok"].yes(false)) msg = "Drive moment bookmarked";
-              else if (!bmJson["error"].text.empty()) msg = bmJson["error"].text;
-            }
-            std::lock_guard<std::mutex> l(m);
-            bookmarkNote = msg;
-            nextKeepAlive = t + 45.0;
           }
           if (t >= nextKeepAlive) sendKeepAlive(nextKeepAlive);
           std::this_thread::sleep_for(std::chrono::milliseconds(150));

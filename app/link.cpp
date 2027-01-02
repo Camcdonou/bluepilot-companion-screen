@@ -40,6 +40,11 @@ bool Link::take(Json& out) {
   }
   return false;
 }
+int Link::takeMark() {
+  const int by = rfcomm.takeMark();
+  if (by == 2) { ble.bookmark(); return 0; }  // an add-on from before this: the way BluePilot's phone app does it
+  return by ? by : ble.takeMark();
+}
 float Link::silence() const { return std::min({wifiSilence(), rfcomm.silence(), ble.silence()}); }
 std::string Link::address() const {
   if (wifiAlive()) { std::lock_guard<std::mutex> l(m); return ip; }

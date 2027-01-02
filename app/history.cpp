@@ -106,14 +106,14 @@ void History::look(const Drive& d, float dt) {
   const char* open = d.mph > 3 || (warn.id & 16) ? d.truck.opened() : nullptr;  // stopping doesn't close it
   Warning found;
   static const char* const where[4] = {"front left", "front right", "rear left", "rear right"};
-  for (int i = 0; i < 5; i++) {
-    const bool bad = i < 4 ? i == low : open != nullptr;
+  for (int i = 0; i < 6; i++) {
+    const bool bad = i < 4 ? i == low : i == 4 ? open != nullptr : commaHot;
     const float was = badFor[i];
     badFor[i] = bad ? was + dt : 0;
     if (!bad) { if (was > 0) hidden &= ~(1 << i); continue; }  // the next time it is told again
     if (badFor[i] < 3) continue;
-    Warning w{1 << i, i < 4 ? words("Low %s tire", where[i]) : words("%s is open", open), i < 4 ? words("%.0f psi. The others: %.0f", psi, rest) : "Stop and close it when you can"};
-    if (was < 3) { say(d.clock, AMBER, "%s", w.title.c_str()); add(d, WARN, AMBER, w.title, i < 4 ? w.text : ""); }
+    Warning w{1 << i, i < 4 ? words("Low %s tire", where[i]) : i == 4 ? words("%s is open", open) : "Comma is getting hot", i < 4 ? words("%.0f psi. The others: %.0f", psi, rest) : i == 4 ? "Stop and close it when you can" : words("%.0f\u00b0C. At %.0f it stops driving", commaIs, commaStops)};
+    if (was < 3) { say(d.clock, AMBER, "%s", w.title.c_str()); add(d, WARN, AMBER, w.title, i == 4 ? "" : w.text); }
     if (!(hidden & w.id) && !found.id) found = w;
   }
   warn = found;

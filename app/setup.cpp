@@ -156,7 +156,7 @@ void Settings::drawSetup(Canvas& c, const Health& hp) const {
       {"Wi-Fi", on ? wifiSsid : wifiMode == "home" ? wifiSays : "Off", strength, "Only for updates", on ? GREEN : SOFT},
       {"Updates", updates, updateMore(), get("updates") ? "Dev versions" : "Stable versions", update},
       {"This screen", deviceName, demo ? "Demo is on" : "Name, gas tank,", demo ? "" : "direction, restart", WHITE},
-      {"Status", health.word, "History, button", "presses, details", health.colour}};
+      {"Status", health.word, "Flags, history,", "technical details", health.colour}};
   for (int k = 0; k < 5; k++) {
     const Box b = setupBox(k);
     const auto& o = cards[k];

@@ -40,6 +40,14 @@ bool BpRfcomm::take(Json& out) {
   return true;
 }
 
+bool BpRfcomm::takeMachine(Json& out) {
+  std::lock_guard<std::mutex> l(m);
+  if (!machineNews) return false;
+  out = std::move(machine); machine = {};
+  machineNews = false;
+  return true;
+}
+
 float BpRfcomm::silence() const {
   std::lock_guard<std::mutex> l(m);
   return (float)std::min(1e6, rNow() - answeredAt);
@@ -357,7 +365,7 @@ void BpRfcomm::loop() {
       return true;
     };
 
-    double nextState = 0, nextSettings = 0;
+    double nextState = 0, nextSettings = 0, machineAt = -1e9, machineWait = 0;
     int slow = 0;
     bool alive_ = true;
     // Lock the link with the pairing. An add-on from before that doesn't know the word, and that will do until the first
@@ -416,6 +424,23 @@ void BpRfcomm::loop() {
         }
       }
 
+      // The bookmark, and now and then how the comma itself is doing
+      if (marking.exchange(0)) {
+        Json rep; int code = 0;
+        if (!rpc("bookmark", "", rep, code, 1.5)) { markSaid = -1; alive_ = false; break; }
+        markSaid = code == 200 ? 1 : code == 404 ? 2 : -1;
+      }
+      if (rNow() - machineAt >= (machineWait > 0 ? machineWait : machineEvery.load())) {
+        machineAt = rNow();
+        Json rep; int code = 0;
+        if (!rpc("device", "", rep, code, 1.5)) { alive_ = false; break; }
+        machineWait = code == 200 ? 0 : code == 503 ? 1 : 60;
+        if (code != 503) {
+          std::lock_guard<std::mutex> l(m);
+          machine = code == 200 ? std::move(rep) : Json(); machineNews = true;
+        }
+      }
+
       // 3. Periodic settings poll
       const int ev = every.load();
       if (rNow() >= nextSettings || ev < slow) {
@@ -466,6 +491,7 @@ void BpRfcomm::loop() {
     }
 
     close(fd);
+    if (marking.exchange(0)) markSaid = -1;  // not later: that would be another moment
     sockOpen = false;
     {
       std::lock_guard<std::mutex> l(m);

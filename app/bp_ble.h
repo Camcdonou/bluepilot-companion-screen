@@ -30,7 +30,7 @@ class BpBle {
   void pair(const std::string& mac, const std::string& name, const std::string& digits6, const std::string& deviceName);
   void forget();
   void bookmark();
-  bool takeBookmarkNote(std::string& out);
+  int takeMark() { return markSaid.exchange(0); }  // 1 done, -1 it didn't work, 0 nothing to say
   void pauseLive(bool p) { livePaused = p; }
   PairStatus pairStatus() const;
 
@@ -77,10 +77,10 @@ class BpBle {
   Json newestState, menuDoc, valuesDoc;
   bool freshState = false;
   double answeredAt = -1e9;
-  std::string connLabel, bookmarkNote;
+  std::string connLabel;
   std::string activeMac, activeName;
   uint8_t activeAddrType = 2;  // 1=BDADDR_LE_PUBLIC, 2=BDADDR_LE_RANDOM
   std::atomic<bool> isConnected{false}, isLive{false}, forgetReq{false}, bookmarkReq{false}, livePaused{false}, quit{false};
-  std::atomic<int> watchEvery{10};
+  std::atomic<int> watchEvery{10}, markSaid{0};
   std::thread worker;
 };

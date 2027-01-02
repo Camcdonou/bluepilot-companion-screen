@@ -6,6 +6,7 @@
 
 #include "canvas.h"
 #include "drive.h"
+#include "flags.h"
 #include "history.h"
 #include "link.h"
 #include "menu.h"
@@ -74,6 +75,23 @@ struct Health : Pi {  // and about Tina, for Status
   bool btLive = false;
 };
 
+struct Machine {  // the comma's own computer, as it says itself; a dash for what it doesn't
+  enum { NOT_YET, SAYS, OLD } is = NOT_YET;  // old: the add-on on it is from before this
+  float age = 1e9f;                     // seconds since it last said so
+  std::vector<float> cores;             // %
+  float busy = NAN, graphics = NAN, memory = NAN, fan = NAN;  // %
+  float processorHot = NAN, graphicsHot = NAN, memoryHot = NAN, hottest = NAN, stops = NAN;  // Celsius; stops: from there it won't drive
+  float memoryAll = NAN, disk = NAN, free = NAN;  // MB, GB, GB
+  int heat = -1, minutes = -1;          // heat: 0 fine, 1 and up too hot
+  std::string bluepilot;
+  std::vector<float> busyWas, hotWas;   // the last ten minutes, oldest first
+  bool nearly = false;                  // almost too hot
+  void hear(const Json& j);
+  void step(float dt);
+ private:
+  float next = 0;
+};
+
 const char* pinProblem(Link::Pin pin);  // why the comma would take nothing now, or nullptr
 
 class Settings {
@@ -114,8 +132,12 @@ class Settings {
   float tankGallons() const { return tankTenths / 10.0f; }
   static std::string hostSlug(const std::string& name);
   bool asking() const { return question != NOTHING; }  // "are you sure" is up, and takes every tap
-  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = false; wifiSub = 0; btTargetMac.clear(); btTargetName.clear(); }
+  void forget() { question = NOTHING; typed.clear(); updateAutoOpened = flagSure = false; wifiSub = 0; flagAt = 0; btTargetMac.clear(); btTargetName.clear(); }
   Menu menu;                           // the comma's own settings
+  Flags flags;
+  Machine machine;
+  bool commaOpen() const { return question == DETAILS && commaTab; }
+  void flagged() { flagAt = 0; flagSure = false; }  // a new one is on top
   enum Where { AWAY, DEMO, ASKING, NO_MENU, THERE } where = AWAY;  // is the comma there with them
   Link::Pin pinIs = Link::NO_PIN;
   bool listing(int page) const { return where == THERE && page <= 2 && (inside(page) || sheets(page) > 1); }  // then a swipe turns its sheets
@@ -134,7 +156,7 @@ class Settings {
   const char* note = nullptr;          // something to tell, set by a tap
   void tell(const std::string& what) { told = what; note = told.c_str(); }
  private:
-  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE, CONNECTION, STATUS, LOG, PRESSES, DETAILS };  // those from STATUS on are Status
+  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE, CONNECTION, STATUS, LOG, PRESSES, DETAILS, FLAGS };  // those from STATUS on are Status
   Question question = NOTHING, wifiFrom = NOTHING;  // what is up over the page; and what Wi-Fi goes back to
   Setting& at(const char* key);
   const Setting& at(const char* key) const;
@@ -184,7 +206,16 @@ class Settings {
   void syncStatus(const Drive& d, const Health& hp);
   void drawStatus(Canvas& c, const Drive& d, const Health& hp) const;
   void drawLog(Canvas& c, const History& h, bool presses) const;
+  bool commaTab = false;    // of Details
   void drawDetails(Canvas& c, const Drive& d, const Health& hp) const;
+  void drawMachine(Canvas& c, const Drive& d) const;
+  // flags.cpp:
+  int flagAt = 0;           // the one that is open
+  bool flagSure = false;    // a second tap deletes it
+  int flagRows() const;
+  void drawFlags(Canvas& c) const;
+  bool flagsButton(float x, float y, Box& b) const;
+  void tapFlags(float x, float y);
   bool statusButton(float x, float y, Box& b) const;
   void tapStatus(float x, float y);
   // comma.cpp, for pages 0 to 2:

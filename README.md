@@ -80,7 +80,7 @@ To run BluePilot Companion Screen on a Raspberry Pi 4 and Waveshare 11.9" touch 
   - **Setup → Wi-Fi:** Scan & join home Wi-Fi for OTA updates and SSH (disconnect, change password, or forget networks anytime).
   - **Setup → Connection:** Scan and pair with your BluePilot 8 comma using the 6-digit code, and enter its control PIN.
   - **Setup → This screen:** Set its name (updates `.local` hostname live), gas tank size (or EV), startup animation and direction, and restart it.
-  - **Setup → Status:** Whether everything works and what to check if not, with the history, button presses and technical numbers behind it.
+  - **Setup → Status:** Whether everything works and what to check if not, with the flags, history, button presses and technical numbers behind it.
   - **Setup → Updates:** Switch between **Stable** and **Dev** channels with size, live download speed, and confirmation before installing.
   - **Setup → This screen → Demo drive:** Try every screen without a comma connected.
 - [ ] **5. Optional setup over SSH** (`ssh root@bluepilot.local`):
@@ -120,7 +120,8 @@ with this drive once there was one. What it should look like is in `design/`.
 | `tank` | Miles and gas since the last fill-up, for the average mpg |
 | `settings` | Tina's own settings, and the file they are kept in, with the favorites; one the comma no longer has turns gray |
 | `setup` | Setup's five cards and what they open: Connection, Wi-Fi, This screen |
-| `status` | Status: whether it all works, how far the truck's data gets, and the technical numbers |
+| `status` | Status: whether it all works, how far the truck's data gets, and the technical numbers of this screen and of the comma |
+| `flags` | The Flag key, what it keeps, and the page under Status to look at it |
 | `waking` | The startup screen, once after every power-on. A touch skips it |
 | `canvas`, `screen` | Drawing; the strip and the touch layer |
 | `lamp` | Dims the lamp behind the strip |
@@ -190,6 +191,18 @@ or it is about to let go, "Pay Attention" and the like fill everything beside th
 with the speed still there. TAKE CONTROL and BRAKE! flash over the whole strip, keys too, two times a second and never
 faster. A lost link takes them away at once. Arrows show a lane change; when someone is in that lane, that side turns red.
 All this needs the comma add-on 0.8.0. Don't count on it: the comma's own screen and sounds come first.
+
+Flag is for when A-ICBM does something odd. It's off by default; the switch is on its page, under Setup, Status, Flags, and it
+takes the place of Pause. One tap keeps the 30 seconds before it and the 30 after it: speed, target, what the model wanted and
+what it slowed for, with the speed limit, the car ahead and the road you were on. That stays on Tina's own card, in
+`/data/tina/flags`, the last 50, until you delete it. Tina doesn't know the date on the road, so it says which drive it was. The
+same tap asks BluePilot for a bookmark in the comma's recording, as its phone app does; the message says so if that didn't work.
+If A-ICBM is paused some other way, the key turns into PAUSED, to start it again.
+
+Details, under Status, also has a page for the comma itself: how busy, full and hot it is, by its own word (BluePilot's `deviceState`).
+It's read once a second while that page is open, and every ten seconds otherwise, for the graphs and for a warning on the road:
+"Comma is getting hot" from 6 degrees below where BluePilot stops driving (100°C on a comma 4, 96 on the others). Both this and the
+bookmark by way of the add-on need the add-on 0.9.0.
 
 In reverse the truck from above takes over (`reverse`): the wheels' path, the
 truck's own four rear sensors, and its cross-traffic alert. Ford gives the sensors'

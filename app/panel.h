@@ -62,7 +62,8 @@ class Panel {
   Link::Pin pin = Link::NO_PIN;
   Canvas keys{KEYS, TALL}, below{WIDE, TALL};
   std::vector<Page> viewPages, settingPages;
-  int drawn[11] = {-99};
+  int flagKey() const;         // -1: Pause is there instead; 0: ready; from 1 up: how much is saved
+  int drawn[12] = {-99};
   int held = -1;
   Slider views{GROUPS}, rows{ROWS[0]}, sets{Settings::PAGES};  // views goes sideways over the groups, rows up and down in one
   int group = 0;               // the one that rows is in; the others show their first
@@ -94,6 +95,7 @@ class Panel {
     float x = 0, y = 0, age = 0, depth = 0;  // depth: 0 up to 1 pushed in
     bool on = false, down = false, asking = false;
   } press;
+  bool markAsked = false;      // a bookmark, under Setup
   bool lostIt = false;         // the comma went away on the road: no show then, it would only distract
   float cats = 0;              // seconds that the garage has been in sight
   Reversing back;
@@ -111,7 +113,7 @@ class Panel {
   Canvas under{WIDE, TALL};  // the button, taken from the picture to draw it pushed in
   // What A-ICBM is doing and why, or what is wrong. kind: what it is about, as only something more urgent takes its place too soon.
   struct Reason { char title[40] = "", one[56] = "", two[56] = ""; Rgb colour = AMBER; int kind = 0, urgent = 0; float want = 0, least = 0; } why;
-  enum { NOTHING, GONE, WARNING, OFF, PAUSED, SAYS, LANE_, NOTICE, CURVE, CAR, ROAD_, SHARP, NEXT, LIMIT };
+  enum { NOTHING, GONE, WARNING, OFF, PAUSED, SAYS, LANE_, FLAGGED, NOTICE, CURVE, CAR, ROAD_, SHARP, NEXT, LIMIT };
   static constexpr float READING = 6;  // seconds that it stays at least
   bool explain(float dt);      // which one to show; false: none
   bool routine() const { return why.kind > NOTICE; }  // it can wait while someone is close behind

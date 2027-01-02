@@ -28,6 +28,7 @@ Settings::Settings() {
       {"updates", "Updates", {"Stable", "Dev"}, 0},
       {"flip", "Screen direction", {"Normal", "Upside down"}, 0},
       {"wake", "Startup screen", {"Off", "On"}, 1},
+      {"flag", "Flag key", {"Off", "On"}, 0},
   };
   for (const auto& w : WERE) stars.push_back({w[1], w[1]});
   readSavedWifi();
@@ -261,6 +262,7 @@ void Settings::ask(Canvas& c, const Drive& d, const History& h, const Health& hp
   if (question == STATUS) { drawStatus(c, d, hp); return; }
   if (question == LOG || question == PRESSES) { drawLog(c, h, question == PRESSES); return; }
   if (question == DETAILS) { drawDetails(c, d, hp); return; }
+  if (question == FLAGS) { drawFlags(c); return; }
   drawDeviceHub(c);
   for (int x = 454; x < c.w; x++) { uint32_t* p = c.column(x); for (int y = 0; y < c.h; y++) p[y] = over(p[y], 0, 178); }
   c.box(ASK_X, ASK_Y, ASK_W, ASK_H, 18, {24, 30, 38}, 1, 2, {92, 106, 124});

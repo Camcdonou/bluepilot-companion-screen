@@ -26,6 +26,7 @@ class History {
   void pressed(const Drive& d, const char* what);     // one of your keys
   void say(float at, Rgb c, const char* format, ...);
   const Warning& warning() const { return warn; }     // about the truck, until it is over or hidden
+  void hot(bool nearly, float is, float stops) { commaHot = nearly; commaIs = is; commaStops = stops; }  // the comma itself
   void hide() { hidden |= warn.id; warn = Warning(); }
 
   std::deque<Moment> moments;
@@ -58,5 +59,7 @@ class History {
   int mode = -1;
   Warning warn;
   int hidden = 0;
-  float badFor[5] = {};
+  float badFor[6] = {};
+  bool commaHot = false;
+  float commaIs = NAN, commaStops = NAN;
 };

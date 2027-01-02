@@ -36,6 +36,7 @@ int main(int n, char** v) {
   if (getenv("UPDATE")) health.update = getenv("UPDATE");
   if (getenv("VERSION")) health.version = getenv("VERSION");
   if (getenv("SETTINGS")) s.open(getenv("SETTINGS"));
+  if (getenv("FLAGS")) s.flags.open(getenv("FLAGS"));
   if (getenv("MAP")) p.map.open(getenv("MAP"));
   if (getenv("WAKE")) p.wake();
   const float dt = 1 / 60.0f;

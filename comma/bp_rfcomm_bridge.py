@@ -19,6 +19,7 @@ import hmac
 import json
 import math
 import os
+import shutil
 import socket
 import struct
 import sys
@@ -29,7 +30,7 @@ import urllib.request
 import zlib
 from typing import Any
 
-BRIDGE_VERSION = "0.8.0"
+BRIDGE_VERSION = "0.9.0"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -211,6 +212,7 @@ class BluePilotFeed:
         self._made = 0.0
         self._told = ""
         self._lock = threading.Lock()
+        self.comma: Any = None  # a CommaItself
 
     def _ready(self) -> bool:
         if self._make is None and not self._failed:
@@ -224,6 +226,13 @@ class BluePilotFeed:
                 self._failed = True
                 print(f"[bp-bt] no live feed from this BluePilot ({type(exc).__name__}: {exc})", flush=True)
         return self._make is not None
+
+    def ready(self) -> bool:
+        with self._lock:
+            return self._ready()
+
+    def source(self, services: tuple[str, ...]) -> Any:
+        return self._make(services)
 
     def _heard(self, name: str, now: float, within: float = FRESH_S) -> Any:
         return self._was.get(name) if now - self._seen.get(name, -1e9) < within else None
@@ -339,6 +348,90 @@ class BluePilotFeed:
 FROM_BLUEPILOT = ("model", "plan", "speed_limit", "gear", "steer_deg", "blind_spot", "alert", "lane_change", "notice")
 
 
+class CommaItself:
+    """How the comma is doing, for the screen's Details page, and its bookmark: both the way BluePilot does them itself."""
+
+    STOPS_AT = {"mici": 100}  # Celsius, in BluePilot's hardwared.py; the others 96
+
+    def __init__(self, feed: BluePilotFeed) -> None:
+        self._feed = feed
+        self._source: Any = None
+        self._was: Any = None
+        self._heard = -1e9
+        self._marked = -1e9
+        self._told = ""
+        self._lock = threading.Lock()
+
+    def _but(self, exc: Exception) -> None:
+        if self._told != str(exc):
+            self._told = str(exc)
+            print(f"[bp-bt] the comma itself: {type(exc).__name__}: {exc}", flush=True)
+
+    def read(self) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            try:
+                return self._read()
+            except Exception as exc:
+                self._but(exc)
+                return 501, {"error": "this BluePilot doesn't say"}
+
+    def _read(self) -> tuple[int, dict[str, Any]]:
+        if not self._feed.ready():
+            return 501, {"error": "this BluePilot doesn't say"}
+        if self._source is None:
+            self._source = self._feed.source(("deviceState",))
+        self._source.poll()
+        now, device = time.monotonic(), self._source.latest.get("deviceState")
+        if device is not None and device is not self._was:
+            self._was, self._heard = device, now
+        if now - self._heard > 3.0:  # the first time, or it has stopped
+            return 503, {"error": "nothing yet"}
+        heat = {"ok": 0, "overheated": 1, "critical": 2}.get(str(device.thermalStatus))
+        out: dict[str, Any] = {
+            "cores": [int(v) for v in device.cpuUsagePercent], "gpu": int(device.gpuUsagePercent), "memory": int(device.memoryUsagePercent),
+            "cpu_c": _warmest(device.cpuTempC), "gpu_c": _warmest(device.gpuTempC), "memory_c": _warmest([device.memoryTempC]),
+            "hottest_c": _warmest([device.maxTempC]), "stops_c": self.STOPS_AT.get(str(device.deviceType), 96),
+            "fan": int(device.fanSpeedPercentDesired), "heat": heat,
+        }
+        try:
+            disk = shutil.disk_usage("/data")
+            out["disk_gb"], out["free_gb"] = round(disk.total / 1e9, 1), round(disk.free / 1e9, 1)
+            with open("/proc/meminfo", encoding="ascii") as f:
+                out["memory_mb"] = int(f.readline().split()[1]) // 1024
+            with open("/proc/uptime", encoding="ascii") as f:
+                out["up_s"] = int(float(f.read().split()[0]))
+            with open("/data/openpilot/BPVERSION", encoding="utf-8") as f:
+                out["bluepilot"] = f.read(24).strip()
+        except (OSError, ValueError, IndexError):
+            pass  # a dash on the screen
+        return 200, {k: v for k, v in out.items() if v is not None}
+
+    def bookmark(self) -> tuple[int, dict[str, Any]]:
+        """Asks the comma's own screen to press its bookmark button, as BluePilot does for its phone app."""
+        with self._lock:
+            try:
+                if not self._feed.ready():
+                    return 404, {"error": "no bookmarks in this BluePilot"}
+                from bluepilot.system.bluetooth import phone_bookmark  # type: ignore[import-not-found]
+            except ImportError:
+                return 404, {"error": "no bookmarks in this BluePilot"}
+            now = time.monotonic()
+            if now - self._marked < 2.0:
+                return 200, {"ok": True}  # the same moment
+            try:
+                if phone_bookmark.request():
+                    self._marked = now
+                    return 200, {"ok": True}
+            except Exception as exc:
+                self._but(exc)
+            return 500, {"error": "the comma could not bookmark"}
+
+
+def _warmest(temps: Any) -> float | None:
+    known = [float(t) for t in temps if math.isfinite(t) and 0 < t < 150]  # a sensor that isn't there says 0 or -40
+    return round(max(known), 1) if known else None
+
+
 def whole_state(upstream: UpstreamHttp, feed: BluePilotFeed) -> tuple[int, Any]:
     """The drive from BluePilot, and on top what only our own server knows: A-ICBM, the truck's gauges, the map."""
     drive = feed.state()
@@ -439,6 +532,10 @@ def handle_client(conn: socket.socket, peer: Any, upstream: UpstreamHttp, feed: 
                 }
             elif op == "state":
                 code, out = whole_state(upstream, feed)
+            elif op == "device":
+                code, out = feed.comma.read()
+            elif op == "bookmark":
+                code, out = feed.comma.bookmark()
             else:
                 code, out = upstream.call(op, body) or (404, {"error": "upstream companion_server not running"})
 
@@ -596,6 +693,7 @@ def main() -> int:
     psm = args.psm if args.psm >= 0x80 else DEFAULT_PSM
     upstream = UpstreamHttp(args.upstream)
     feed, keys = BluePilotFeed(), Keys(args.keys)
+    feed.comma = CommaItself(feed)
     if args.tcp:
         serve_tcp(args.tcp, upstream, feed, keys)
     else:
