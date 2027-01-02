@@ -22,7 +22,8 @@ class Lamp {
     if (!read || !(hz >= 50 && hz <= 50000) || !(a >= 0 && a <= 100) || !(b >= 0 && b <= 100) || std::fabs(a - b) < 1) return false;
     period = std::lround(1e9 / hz); dim = a / 100; bright = b / 100;
     write(chip + "/export", 0);  // fails when it already is, which is fine
-    write(pin + "/period", period);
+    write(pin + "/duty_cycle", 0);  // a period shorter than the signal still set is refused
+    if (!write(pin + "/period", period)) return false;
     return ready = write(pin + "/duty_cycle", duty(1)) && write(pin + "/enable", 1);
   }
 

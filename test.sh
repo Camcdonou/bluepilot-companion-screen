@@ -97,9 +97,9 @@ ok "then the plain screen" '[ "$(app)" = plain ]'
 # the lamp, on a pretend dimmer
 mkdir -p "$t/chip/pwm0" "$t/data"; printf "#!/bin/sh\n" > "$t/fake/killall"; chmod +x "$t/fake/killall"
 lamp() { PATH=$t/fake:$bin RUN=$t/run CHIP=$t/chip FILE=$t/data/lamp busybox sh "$here/board/overlay/usr/sbin/tina-lamp" "$@"; }
-ok "lamp try" 'lamp try 40 && [ "$(cat "$t/chip/pwm0/duty_cycle")" = 400000 ] && [ "$(cat "$t/chip/pwm0/period")" = 1000000 ]'
-ok "lamp keep, backwards too" 'lamp keep 60 0 && [ "$(cat "$t/data/lamp")" = "1000 60 0" ]'
-ok "lamp refuses nonsense" '! lamp keep 5 5 2>/dev/null && ! lamp keep 101 0 2>/dev/null && ! lamp try x 2>/dev/null && ! lamp keep 1 2 9 2>/dev/null && [ "$(cat "$t/data/lamp")" = "1000 60 0" ]'
+ok "lamp try" 'lamp try 40 && [ "$(cat "$t/chip/pwm0/duty_cycle")" = 2000000 ] && [ "$(cat "$t/chip/pwm0/period")" = 5000000 ]'
+ok "lamp keep, backwards too" 'lamp keep 60 0 && [ "$(cat "$t/data/lamp")" = "200 60 0" ]'
+ok "lamp refuses nonsense" '! lamp keep 5 5 2>/dev/null && ! lamp keep 101 0 2>/dev/null && ! lamp try x 2>/dev/null && ! lamp keep 1 2 9 2>/dev/null && [ "$(cat "$t/data/lamp")" = "200 60 0" ]'
 ok "lamp forget" 'lamp forget && [ ! -e "$t/data/lamp" ]'
 # the Update button's part, against a pretend GitHub
 for a in curl openssl flock timeout; do [ -e "$bin/$a" ] || ln -s "$(command -v $a)" "$bin/$a"; done
