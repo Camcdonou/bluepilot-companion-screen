@@ -63,7 +63,7 @@ struct Pi {  // about the computer itself; a dash on the screen for what isn't k
   std::string btScanState;    // "", "scanning", or error text
   long long btScanNews = 0;
 };
-struct Health : Pi {  // and about Tina, for Debug
+struct Health : Pi {  // and about Tina, for Status
   float fps = 0, drawMs = 0;
   int touchX = -1, touchY = -1;  // where the last finger landed
   std::string comma;  // its address
@@ -90,14 +90,11 @@ class Settings {
   float light(float outside, bool itself = false) const;    // how bright it should look, 0 to 1, and past it when lifted
   static float lift(float light);      // how much of that is the picture's part, 0 to 1
 
-  static constexpr int PAGES = 6, CELLS = 10, FAVORITES = CELLS;  // tiles on a page
+  static constexpr int PAGES = 5, CELLS = 10, FAVORITES = CELLS;  // tiles on a page
   void draw(Canvas& c, int page, const Drive& d, const History& h, const Health& health);
-  // A tap on a page. True if something changed; `go` is set to the page to move to, or stays -1.
-  bool tap(int page, float x, float y, int& go);
+  bool tap(int page, float x, float y);  // true if something changed
   bool buttonAt(int page, float x, float y, Box& b) const;  // what a finger is on, to show it being pressed
-  static void drawTabs(Canvas& c, float lit, float page);  // lit: which tab, also in between two
-  static int tabOf(int page);
-  static int tabPage(int tab);         // the page a tab opens
+  static void drawTabs(Canvas& c, float lit);  // lit: which tab, also in between two
   static int tabAt(float x, float y);  // or -1
   bool restartAsked = false;           // said yes to
   const char* updateAsked = nullptr;   // "look" or "get", for tina-update
@@ -137,21 +134,31 @@ class Settings {
   const char* note = nullptr;          // something to tell, set by a tap
   void tell(const std::string& what) { told = what; note = told.c_str(); }
  private:
+  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE, CONNECTION, STATUS, LOG, PRESSES, DETAILS };  // those from STATUS on are Status
+  Question question = NOTHING, wifiFrom = NOTHING;  // what is up over the page; and what Wi-Fi goes back to
   Setting& at(const char* key);
   const Setting& at(const char* key) const;
   void tile(Canvas& c, const Box& b, const char* name, const char* value, Rgb colour, bool plain = false, int choices = 0, int on = 0) const;
-  void ask(Canvas& c) const;
+  static int tabUnder(float x);        // the tab that is there or right above
+  void ask(Canvas& c, const Drive& d, const History& h, const Health& hp) const;
   void pad(Canvas& c) const;
   // updates.cpp:
   const char* updateKey() const;       // what the big button does now, or nullptr
-  void updateTile(Canvas& c) const;
+  std::string updateSays(Rgb& k) const;  // on the card under Setup
+  const char* updateMore() const;
   void drawUpdates(Canvas& c) const;
   bool updateButton(float x, float y, Box& b) const;
   void tapUpdates(float x, float y);
   void drawUpdateConfirm(Canvas& c) const;
   bool updateConfirmButton(float x, float y, Box& b) const;
   void tapUpdateConfirm(float x, float y);
-  // setup.cpp: Wi-Fi Hub, Bluetooth Hub, Device Hub, and shared QWERTY keyboard
+  // setup.cpp: the cards, what they open, and the keyboard they share
+  void drawSetup(Canvas& c, const Health& hp) const;
+  void tapSetup(float x);
+  void openWifi(Question from);
+  void drawConnection(Canvas& c) const;
+  bool connectionButton(float x, float y, Box& b) const;
+  void tapConnection(float x, float y);
   void syncWifi(const Health& hp);
   void readSavedWifi();
   void drawWifiHub(Canvas& c) const;
@@ -171,8 +178,15 @@ class Settings {
   void drawKeyboard(Canvas& c) const;
   bool keyboardButton(float x, float y, Box& b) const;
   void tapKeyboard(float x, float y);
-  void drawPi(Canvas& c, const Health& hp) const;
-  void debug(Canvas& c, const Drive& d, const History& h, const Health& health) const;
+  // status.cpp:
+  struct Said { const char* word; Rgb colour; std::string title, says; };
+  Said conn{"Starting", SOFT, "", ""}, health = conn;  // the link to the comma; and that, or what is wrong with the screen itself
+  void syncStatus(const Drive& d, const Health& hp);
+  void drawStatus(Canvas& c, const Drive& d, const Health& hp) const;
+  void drawLog(Canvas& c, const History& h, bool presses) const;
+  void drawDetails(Canvas& c, const Drive& d, const Health& hp) const;
+  bool statusButton(float x, float y, Box& b) const;
+  void tapStatus(float x, float y);
   // comma.cpp, for pages 0 to 2:
   struct Line { int item; std::string name; int count; };  // a setting; or -1 and what opens to so many of them; or GONE and which favorite
   struct Place { std::string section, group; int sheet = 0, before[2] = {0, 0}; } places[3];  // what is open; before: the sheets it came from
@@ -199,10 +213,7 @@ class Settings {
   std::vector<Setting> all;
   std::string path, typed;
   float level = 1;          // the slider when it was last drawn
-  int panel = 0;            // which part of Debug is open
-  enum Question { NOTHING, RESTART, PIN, PICK, UPDATES, CONFIRM_UPDATE, WIFI, DEVICE, KEYBOARD, BLUETOOTH, BT_CODE } question = NOTHING;
   enum KeyTarget { KEY_NAME, KEY_WIFI_PASS };
-  const char* truck = "";   // what a tap on the truck link says
   Update update;
   std::string version, promptedVersion;
   long long updateNews = -1;
@@ -234,5 +245,10 @@ void star(Canvas& c, float x, float y, float size, bool full, Rgb under);
 Box cellBox(int k);               // of the ten tiles
 int cellAt(float x, float y);     // or -1
 void fit(Canvas& c, float x, float y, const std::string& s, float size, float wide, Rgb k, bool bold = true, Align a = LEFT, float least = 0.74f);
+inline constexpr Box BACK_BTN{598, 14, 118, 54, 12};  // on every page that Setup opens
+void subPage(Canvas& c, const std::string& title, const std::string& says, Rgb k = SOFT);  // such a page, still empty
+void chevron(Canvas& c, float x, float y, Rgb k);
+Box setupBox(int k);              // of the five cards
+const char* signalWord(int dbm);  // of the Wi-Fi
 void dots(Canvas& c, float mid, float y, int n, int on);
 void numbersColumn(Canvas& c, const Drive& d);  // speed, limit and target, beside every page but the road

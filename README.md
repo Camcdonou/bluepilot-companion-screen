@@ -13,7 +13,7 @@ It is a tiny read-only Linux image built with [Buildroot](https://buildroot.org)
 
 ### Pairing over Native BluePilot 8 Bluetooth (Tier 1)
 1. On your comma (BluePilot 8): open **Settings → Companion**, turn **Bluetooth** and **Live view while driving** ON, then tap **Pair** to display `BP-XXXX` and a 6-digit code.
-2. On the Pi screen: open **Menu → Setup → Bluetooth**, tap **Scan**, tap **`BP-XXXX`**, and enter the 6-digit code.
+2. On the Pi screen: open **Menu → Setup → Connection → Pair your comma**, wait for the scan, tap **`BP-XXXX`**, and enter the 6-digit code.
 3. Done! Bluetooth handles the comma link while Wi-Fi stays in station (Home) mode for OTA updates and SSH.
 
 ### Everything else, with one script (Tier 2)
@@ -32,7 +32,7 @@ It checks the comma first, then asks what it needs to know, and sets up:
 | A control PIN for the screen's buttons: you choose it, or keep the one you had | `/data/companion/control.pin` |
 | The A-ICBM hook, **only if you say yes**: a few lines in two of BluePilot's own files | `bluepilot/aicbm/` |
 
-Then type the PIN on the screen (menu, Setup, Control PIN), pair it if it isn't yet, and restart the comma once for the hook.
+Then type the PIN on the screen (menu, Setup, Connection), pair it if it isn't yet, and restart the comma once for the hook.
 
 **After a BluePilot update**, run it again: an update takes the hook out, and the script offers to put it back. Everything else stays. `--check` only looks and changes nothing. The gauges and A-ICBM are made for and tried on a 2025 Ford Maverick; what another truck doesn't say stays a dash. For road names, download a map in the comma's own settings.
 
@@ -78,10 +78,11 @@ To run BluePilot Companion Screen on a Raspberry Pi 4 and Waveshare 11.9" touch 
   - Eject safely.
 - [ ] **4. Boot and set up on-screen** (~10 s to picture):
   - **Setup → Wi-Fi:** Scan & join home Wi-Fi for OTA updates and SSH (disconnect, change password, or forget networks anytime).
-  - **Setup → Bluetooth:** Scan and pair with your BluePilot 8 comma using the 6-digit code.
-  - **Setup → Device:** Set your custom device name (updates `.local` hostname live), fuel tank size (or EV/Off), and startup animation toggle.
+  - **Setup → Connection:** Scan and pair with your BluePilot 8 comma using the 6-digit code, and enter its control PIN.
+  - **Setup → This screen:** Set its name (updates `.local` hostname live), gas tank size (or EV), startup animation and direction, and restart it.
+  - **Setup → Status:** Whether everything works and what to check if not, with the history, button presses and technical numbers behind it.
   - **Setup → Updates:** Switch between **Stable** and **Dev** channels with size, live download speed, and confirmation before installing.
-  - **Setup → Demo drive:** Try every screen without a comma connected.
+  - **Setup → This screen → Demo drive:** Try every screen without a comma connected.
 - [ ] **5. Optional setup over SSH** (`ssh root@bluepilot.local`):
   - **Backlight dimmer:** calibrate GPIO18 with `tina-lamp try 40` and `tina-lamp keep <dimmest> <brightest>`.
   - **Offline map:** pack a state extract with `map/pack.cpp` and copy it to `/data/tina/map`.
@@ -117,7 +118,9 @@ with this drive once there was one. What it should look like is in `design/`.
 | `simple` | The whole strip while sunnypilot is off |
 | `updates` | The Updates screen under Setup |
 | `tank` | Miles and gas since the last fill-up, for the average mpg |
-| `settings` | Tina's own settings, Debug, and the file they are kept in, with the favorites; one the comma no longer has turns gray |
+| `settings` | Tina's own settings, and the file they are kept in, with the favorites; one the comma no longer has turns gray |
+| `setup` | Setup's five cards and what they open: Connection, Wi-Fi, This screen |
+| `status` | Status: whether it all works, how far the truck's data gets, and the technical numbers |
 | `waking` | The startup screen, once after every power-on. A touch skips it |
 | `canvas`, `screen` | Drawing; the strip and the touch layer |
 | `lamp` | Dims the lamp behind the strip |
@@ -141,7 +144,7 @@ colours of the picture instead.
 
 What isn't known is shown as a dash, never as a number. If the comma goes quiet
 for 2.5 seconds every number turns into one, and after 20 more the garage page
-says what is missing. The demo is a switch under Setup, is off by default, and
+says what is missing. The demo is a switch under Setup, This screen, is off by default, and
 says DEMO on every page with numbers.
 
 Tires, the hybrid battery and engine heat only pass by A-ICBM's USB adapter. They are

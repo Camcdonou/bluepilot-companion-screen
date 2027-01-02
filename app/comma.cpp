@@ -14,7 +14,7 @@ const char* pinProblem(Link::Pin pin) {
     case Link::NOT_WANTED: return "The comma has no PIN set, so it takes no taps";
     case Link::LOCKED: return "Too many wrong PINs: enter it again in a minute";
     case Link::WAITING: return "Still checking the PIN with the comma";
-    default: return "First enter the comma's PIN: menu, Setup, Control PIN";
+    default: return "Enter the comma's PIN first: Setup \u203a Connection";
   }
 }
 
@@ -119,7 +119,7 @@ static void lock(Canvas& c, float x, float y, Rgb k, Rgb under) {
 }
 
 const char* Settings::notThere() const {  // why the comma's settings can't be seen, or nullptr
-  return where == THERE ? nullptr : where == DEMO ? "The demo is playing: turn it off under Setup" : where == NO_MENU ? "The comma's settings list isn't there" : where == ASKING ? "Asking the comma: one moment" : "They show up when the comma is there";
+  return where == THERE ? nullptr : where == DEMO ? "The demo is playing: turn it off under Setup \u203a This screen" : where == NO_MENU ? "The comma's settings list isn't there" : where == ASKING ? "Asking the comma: one moment" : "They show up when the comma is there";
 }
 
 void Settings::drawComma(Canvas& c, int page) {
@@ -142,7 +142,7 @@ void Settings::drawComma(Canvas& c, int page) {
     if (n == NONE) {
       if (page != 0) continue;
       c.box(b.x, b.y, b.w, b.h, b.r, PANEL, 1, 2, {50, 62, 76});
-      if (k == (int)all.size()) { star(c, mid, b.y + 42, 12, false, PANEL); c.text(mid, b.y + 78, "Star one to add it", 17, FAINT, false); }
+      if (k == (int)all.size()) { star(c, mid, b.y + 42, 12, false, PANEL); c.text(mid, b.y + 78, "Tap a star to add one", 17, FAINT, false); }
       continue;
     }
     if (n == BACK || n == MORE) {
@@ -182,7 +182,7 @@ void Settings::drawComma(Canvas& c, int page) {
     const float low = b.y + 99;
     const int choices = sw ? 2 : (int)i.options.size();
     if (!can) words(c, mid - 16, low, why, 13, b.w - 44, 15, AMBER, false);
-    else if (i.restarts) c.text(mid, low, "restarts it", 14, AMBER, false);
+    else if (i.restarts) fit(c, b.x + 84, low, "restarts openpilot", 14, 102, AMBER, false, MIDDLE, 0.7f);
     else if (choices > 1 && choices < 7) dots(c, mid - (choices > 5 ? 6 : 0), low, choices, std::isnan(v) ? -1 : (int)lroundf(v));
     if (can && !i.locks.empty()) lock(c, b.x + 20, low, {150, 165, 184}, KEY);
     star(c, b.x + b.w - 22, low, 10, starred(i.key) != stars.end(), can ? KEY : PANEL);

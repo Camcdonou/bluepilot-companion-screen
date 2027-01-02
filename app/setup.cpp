@@ -1,4 +1,5 @@
-// Setup Hub overlays: Wi-Fi Hub (scanner + Forget/Disconnect), Bluetooth Hub, Device Hub, and QWERTY keyboard.
+// Setup: its five cards, the pages they open (Connection with Bluetooth, Wi-Fi, This screen), and the QWERTY keyboard.
+// Updates and Status have files of their own.
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -10,8 +11,7 @@
 #include "settings.h"
 
 static const Rgb PANEL{24, 30, 38}, CARD{32, 40, 50}, FIELD{14, 18, 24}, FAINT{150, 162, 176};
-static const Box CLOSE_BTN{1324, 14, 136, 54, 12};
-static bool in(const Box& b, float x, float y) { return x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4; }
+static bool in(const Box& b, float x, float y) { return b.holds(x, y); }
 
 static std::string wifiDir() { return access("/data", W_OK) == 0 ? "/data/wifi" : "/tmp/tina-wifi"; }
 
@@ -130,10 +130,107 @@ void Settings::syncBt(const Health& hp) {
   }
 }
 
+// ===== the cards, and what they share =====
+Box setupBox(int k) { return {584 + k * 179.2f, 62, 171.2f, 244, 14}; }
+
+void chevron(Canvas& c, float x, float y, Rgb k) { c.line(x - 5, y - 9, x + 4, y, 3.5f, k); c.line(x + 4, y, x - 5, y + 9, 3.5f, k); }
+
+void subPage(Canvas& c, const std::string& title, const std::string& says, Rgb k) {
+  c.box(584, 4, 888, 312, 18, PANEL);
+  c.box(BACK_BTN.x, BACK_BTN.y, BACK_BTN.w, BACK_BTN.h, BACK_BTN.r, KEY); c.text(BACK_BTN.x + BACK_BTN.w / 2, BACK_BTN.y + BACK_BTN.h / 2, "Back", 22, WHITE);
+  fit(c, 734, 29, title, 24, 560, WHITE, true, LEFT); fit(c, 734, 56, says, 17, 560, k, false, LEFT, 0.65f);
+}
+
+static const char* pinSays(Link::Pin p) {
+  static const char* const says[] = {"PIN not entered", "PIN saved", "PIN works", "Wrong PIN", "PIN locked", "No PIN set"};
+  return says[p];
+}
+
+void Settings::drawSetup(Canvas& c, const Health& hp) const {
+  Rgb update = WHITE;
+  const std::string updates = updateSays(update);
+  const bool on = !wifiSsid.empty(), demo = get("demo") == 1;
+  const std::string strength = !on ? "Tap to connect" : hp.signal ? std::string(signalWord(hp.signal)) + " signal" : "Connected";
+  const struct { const char* name; std::string big, one, two; Rgb colour; } cards[5] = {
+      {"Connection", conn.word, btState == "paired" ? btSays : "Bluetooth", pinSays(pinIs), conn.colour},
+      {"Wi-Fi", on ? wifiSsid : wifiMode == "home" ? wifiSays : "Off", strength, "Only for updates", on ? GREEN : SOFT},
+      {"Updates", updates, updateMore(), get("updates") ? "Dev versions" : "Stable versions", update},
+      {"This screen", deviceName, demo ? "Demo is on" : "Name, gas tank,", demo ? "" : "direction, restart", WHITE},
+      {"Status", health.word, "History, button", "presses, details", health.colour}};
+  for (int k = 0; k < 5; k++) {
+    const Box b = setupBox(k);
+    const auto& o = cards[k];
+    const float mid = b.x + b.w / 2;
+    c.box(b.x, b.y, b.w, b.h, b.r, KEY);
+    c.text(b.x + 16, 90, o.name, 20, WHITE, true, LEFT); chevron(c, b.x + 150, 90, SOFT);
+    fit(c, mid, 160, o.big, 27, b.w - 18, o.colour, true, MIDDLE, 0.6f);
+    fit(c, mid, 222, o.one, 17, b.w - 14, SOFT, false, MIDDLE); fit(c, mid, 248, o.two, 17, b.w - 14, SOFT, false, MIDDLE);
+  }
+}
+
+void Settings::tapSetup(float x) {
+  switch (tabUnder(x)) {
+    case 0: question = CONNECTION; break;
+    case 1: openWifi(NOTHING); break;
+    case 2: question = UPDATES; break;
+    case 3: question = DEVICE; break;
+    default: question = STATUS;
+  }
+}
+
+void Settings::openWifi(Question from) {
+  readSavedWifi(); wifiSub = wifiPage = 0; wifiFrom = from; question = WIFI;
+  if (wifiScan.empty() && wifiScanState != "scanning") { wifiScanAsked = true; wifiScanState = "scanning"; }
+}
+
+// ===== Connection: Bluetooth, and the comma's PIN =====
+static const Box CN_PAIR{618, 224, 384, 62, 12}, CN_PIN{1054, 224, 384, 62, 12}, CN_MARK{618, 224, 150, 62, 12}, CN_OTHER{776, 224, 226, 62, 12};
+
+void Settings::drawConnection(Canvas& c) const {
+  const bool well = conn.colour.r == GREEN.r && conn.colour.g == GREEN.g;
+  subPage(c, "Connection", well ? conn.says : btState == "ready" ? conn.title : conn.title + ". " + conn.says);
+  const bool paired = btState == "paired", pairing = btPairState == BpBle::PAIR_WORKING;
+  const auto card = [&](float x, const char* name, const std::string& big, const char* says, Rgb k) {
+    c.box(x, 84, 424, 218, 14, CARD);
+    c.text(x + 20, 112, name, 18, SOFT, false, LEFT); fit(c, x + 20, 148, big, 30, 384, k, true, LEFT, 0.6f); fit(c, x + 20, 184, says, 17, 384, SOFT, false, LEFT);
+  };
+  const auto button = [&](const Box& b, const char* says, bool first) { c.box(b.x, b.y, b.w, b.h, b.r, first ? TEAL : KEY); fit(c, b.x + b.w / 2, b.y + b.h / 2, says, 22, b.w - 16, first ? BLACK : WHITE, true, MIDDLE); };
+  if (pairing) card(598, "Bluetooth", "Pairing\u2026", "Keep the Pair screen open on your comma.", TEAL);
+  else if (paired) card(598, "Bluetooth", btSays, "This screen remembers your comma.", GREEN);
+  else if (btState == "ready") card(598, "Bluetooth", "Not paired", "Pair your comma once, and it connects by itself.", AMBER);
+  else card(598, "Bluetooth", btSays, btSays == "Starting" ? "This takes a few seconds." : "Restart this screen if it stays like this.", SOFT);
+  if (paired && btLive) { button(CN_MARK, "Bookmark", true); button(CN_OTHER, "Pair a different comma", false); }
+  else button(CN_PAIR, paired ? "Pair a different comma" : "Pair your comma", !paired);
+
+  static const struct { const char *big, *says; Rgb k; } pins[] = {
+      {"Not entered", "Needed to change settings from here.", AMBER}, {"Saved", "It is checked once the comma is there.", WHITE}, {"Works", "You can change settings from here.", GREEN},
+      {"Wrong", "The comma has a different one.", RED}, {"Locked", "Too many wrong tries: wait a minute.", AMBER}, {"None set", "The comma has no PIN, so it takes no changes.", FAINT}};
+  const auto& p = pins[pinIs];
+  card(1034, "Control PIN", p.big, p.says, p.k);
+  button(CN_PIN, pinIs == Link::NO_PIN || pinIs == Link::WRONG ? "Enter PIN" : "Change PIN", false);
+}
+
+bool Settings::connectionButton(float x, float y, Box& b) const {
+  const bool mark = btState == "paired" && btLive;
+  for (const Box& k : {BACK_BTN, CN_PIN}) if (in(k, x, y)) { b = k; return true; }
+  if (mark && in(CN_MARK, x, y)) { b = CN_MARK; return true; }
+  if (in(CN_PAIR, x, y)) { b = mark ? CN_OTHER : CN_PAIR; return true; }
+  return false;
+}
+
+void Settings::tapConnection(float x, float y) {
+  if (in(BACK_BTN, x, y)) question = NOTHING;
+  else if (in(CN_PIN, x, y)) { typed.clear(); question = PIN; }
+  else if (btState == "paired" && btLive && in(CN_MARK, x, y)) { btBookmarkAsked = true; note = "Bookmarking this moment\u2026"; }
+  else if (in(CN_PAIR, x, y)) {
+    btPage = 0; question = BLUETOOTH;
+    if (btState == "ready" && btScan.empty() && btScanState != "scanning") { btScanAsked = true; btScanState = "scanning"; }
+  }
+}
+
 // ===== Wi-Fi Hub =====
 static const Box WF_SCAN{602, 252, 164, 52, 12}, WF_FORGET{776, 252, 178, 52, 12};
 static const Box WF_PREV{1202, 252, 122, 52, 12}, WF_NEXT{1332, 252, 126, 52, 12};
-static const Box WF_BACK{602, 252, 164, 52, 12};
 static const Box WF_ACT_MAIN{624, 170, 250, 54, 12}, WF_ACT_PASS{890, 170, 270, 54, 12}, WF_ACT_FORGET{1176, 170, 260, 54, 12};
 
 static Box netBox(int k) { return {602.0f + (k % 3) * 288.0f, 82.0f + (k / 3) * 82.0f, 278.0f, 74.0f, 12.0f}; }
@@ -142,14 +239,10 @@ static const char* barsWord(int dbm) { return dbm >= -60 ? "Strong" : dbm >= -72
 static Rgb barsColour(int dbm) { return dbm >= -72 ? GREEN : dbm >= -82 ? AMBER : FAINT; }
 
 void Settings::drawWifiHub(Canvas& c) const {
-  c.box(584, 4, 888, 312, 18, PANEL);
-  c.text(604, 29, "Wi-Fi", 24, WHITE, true, LEFT);
   std::string sub = !wifiSsid.empty() ? ("Connected  \u00b7  " + wifiSsid)
                   : wifiMode == "home" ? wifiSays
                   : "Off";
-  fit(c, 604, 56, sub, 17, 690, !wifiSsid.empty() ? GREEN : SOFT, false, LEFT, 0.65f);
-  c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
-  c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
+  subPage(c, "Wi-Fi", sub, !wifiSsid.empty() ? GREEN : SOFT);
 
   if (wifiSub == 2) {
     // Saved / connected network actions: Connect or Disconnect, Change password, Forget
@@ -163,9 +256,7 @@ void Settings::drawWifiHub(Canvas& c) const {
     c.text(WF_ACT_PASS.x + WF_ACT_PASS.w / 2, WF_ACT_PASS.y + WF_ACT_PASS.h / 2, "Change password", 21, WHITE);
     c.box(WF_ACT_FORGET.x, WF_ACT_FORGET.y, WF_ACT_FORGET.w, WF_ACT_FORGET.h, WF_ACT_FORGET.r, Rgb{66, 28, 34});
     c.text(WF_ACT_FORGET.x + WF_ACT_FORGET.w / 2, WF_ACT_FORGET.y + WF_ACT_FORGET.h / 2, "Forget", 22, RED);
-    c.box(WF_BACK.x, WF_BACK.y, WF_BACK.w, WF_BACK.h, WF_BACK.r, KEY);
-    c.text(WF_BACK.x + WF_BACK.w / 2, WF_BACK.y + WF_BACK.h / 2, "Back", 22, WHITE);
-    c.text(786, 278, "Forget clears saved credentials so you can switch cleanly.", 17, SOFT, false, LEFT);
+    c.text(624, 278, "Forget removes this network and its password.", 17, SOFT, false, LEFT);
     return;
   }
 
@@ -180,7 +271,7 @@ void Settings::drawWifiHub(Canvas& c) const {
                           : !savedHome.empty() ? "Saved network: " + savedHome
                           : "No networks scanned yet";
     fit(c, 1030, 144, msg, 24, 800, !wifiScanState.empty() ? AMBER : WHITE, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "Tap Scan below to join Wi-Fi for updates & SSH.", 18, SOFT, false);
+    c.text(1030, 184, "Tap Scan to pick a network.", 18, SOFT, false);
   } else {
     pages = std::max(1, ((int)wifiScan.size() + 5) / 6);
     const int page = std::clamp(wifiPage, 0, pages - 1);
@@ -218,17 +309,16 @@ void Settings::drawWifiHub(Canvas& c) const {
   }
   if (pages <= 1) {
     const float hintX = hasSavedOrConn ? 972.0f : 786.0f;
-    fit(c, hintX, 278, "Wi-Fi is for updates & SSH  \u00b7  Comma uses Bluetooth", 16, 1458 - hintX, FAINT, false, LEFT, 0.7f);
+    fit(c, hintX, 278, "Wi-Fi is only for updates. The comma uses Bluetooth.", 16, 1458 - hintX, FAINT, false, LEFT, 0.7f);
   }
 }
 
 bool Settings::wifiHubButton(float x, float y, Box& b) const {
-  if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
+  if (in(BACK_BTN, x, y)) { b = BACK_BTN; return true; }
   if (wifiSub == 2) {
     if (in(WF_ACT_MAIN, x, y)) { b = WF_ACT_MAIN; return true; }
     if (in(WF_ACT_PASS, x, y)) { b = WF_ACT_PASS; return true; }
     if (in(WF_ACT_FORGET, x, y)) { b = WF_ACT_FORGET; return true; }
-    if (in(WF_BACK, x, y)) { b = WF_BACK; return true; }
     return false;
   }
   if (in(WF_SCAN, x, y)) { b = WF_SCAN; return wifiScanState != "scanning"; }
@@ -246,9 +336,8 @@ bool Settings::wifiHubButton(float x, float y, Box& b) const {
 }
 
 void Settings::tapWifiHub(float x, float y) {
-  if (in(CLOSE_BTN, x, y)) { question = NOTHING; wifiSub = 0; return; }
+  if (in(BACK_BTN, x, y)) { if (wifiSub) wifiSub = 0; else question = wifiFrom; return; }
   if (wifiSub == 2) {
-    if (in(WF_BACK, x, y)) { wifiSub = 0; return; }
     const bool cur = !wifiSsid.empty() && joiningSsid == wifiSsid;
     if (in(WF_ACT_MAIN, x, y)) {
       if (cur) { wifiAsked = 2; wifiSsid.clear(); tell("Disconnecting from " + joiningSsid); }
@@ -321,47 +410,39 @@ void Settings::tapWifiHub(float x, float y) {
 }
 
 // ===== Bluetooth Hub =====
-static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_BOOKMARK{1064, 126, 194, 64, 12}, BT_FORGET{1270, 126, 168, 64, 12};
+static const Box BT_SCAN{602, 252, 186, 52, 12}, BT_FORGET{1270, 126, 168, 64, 12};
 
 void Settings::drawBtHub(Canvas& c) const {
-  c.box(584, 4, 888, 312, 18, PANEL);
-  c.text(604, 29, "Bluetooth", 24, WHITE, true, LEFT);
   std::string sub = btState == "paired" ? ("Paired  \u00b7  " + btSays)
-                  : btState == "ready"  ? "Ready  \u00b7  Native BluePilot 8 BLE"
+                  : btState == "ready"  ? "Ready to pair"
                   : ("Off  \u00b7  " + btSays);
-  fit(c, 604, 56, sub, 17, 500, btState == "paired" ? GREEN : SOFT, false, LEFT, 0.65f);
-  if (!btAddr.empty()) c.text(1308, 41, btAddr.c_str(), 15, FAINT, false, RIGHT);
-  c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
-  c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
+  subPage(c, "Bluetooth", sub, btState == "paired" ? GREEN : SOFT);
+  if (!btAddr.empty()) c.text(1456, 41, btAddr.c_str(), 15, FAINT, false, RIGHT);
 
   if (btPairState == BpBle::PAIR_WORKING) {
     c.box(602, 84, 856, 156, 14, CARD);
     fit(c, 1030, 144, btPairMsg.empty() ? "Pairing\u2026" : btPairMsg, 26, 800, TEAL, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "Exchanging SPAKE2 key with BluePilot over BLE.", 18, SOFT, false);
+    c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (btState == "paired") {
     c.box(602, 84, 856, 156, 14, CARD);
-    fit(c, 624, 122, "Paired: " + btSays, 28, btLive ? 420 : 620, GREEN, true, LEFT, 0.7f);
-    c.text(624, 160, btLive ? "Live BluePilot 8 driving session active." : "Native BluePilot 8 BLE bond saved on this screen.", 19, SOFT, false, LEFT);
+    fit(c, 624, 122, "Paired: " + btSays, 28, 620, GREEN, true, LEFT, 0.7f);
+    c.text(624, 160, btLive ? "Getting live data from your comma." : "This screen remembers your comma.", 19, SOFT, false, LEFT);
     c.text(624, 194, "Both your comma and screen can stay on normal Wi-Fi.", 18, FAINT, false, LEFT);
-    if (btLive) {
-      c.box(BT_BOOKMARK.x, BT_BOOKMARK.y, BT_BOOKMARK.w, BT_BOOKMARK.h, BT_BOOKMARK.r, TEAL);
-      c.text(BT_BOOKMARK.x + BT_BOOKMARK.w / 2, BT_BOOKMARK.y + BT_BOOKMARK.h / 2, "Bookmark", 22, BLACK);
-    }
     c.box(BT_FORGET.x, BT_FORGET.y, BT_FORGET.w, BT_FORGET.h, BT_FORGET.r, KEY);
     c.text(BT_FORGET.x + BT_FORGET.w / 2, BT_FORGET.y + BT_FORGET.h / 2, "Forget", 22, AMBER);
   } else if (btState == "off") {
     c.box(602, 84, 856, 156, 14, CARD);
     fit(c, 1030, 144, btSays == "Starting" ? "Starting Bluetooth\u2026" : btSays, 26, 800, AMBER, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "Onboard Pi 4 Bluetooth initializes in the background.", 18, SOFT, false);
+    c.text(1030, 184, "This takes a few seconds.", 18, SOFT, false);
   } else if (btScanState == "scanning") {
     c.box(602, 84, 856, 156, 14, CARD);
     c.text(1030, 144, "Scanning for BluePilot commas\u2026", 26, TEAL);
-    c.text(1030, 184, "Ignition off: Comma \u203a Companion \u203a Pair", 18, SOFT, false);
+    c.text(1030, 184, "Turn the truck off. On the comma, open Companion \u203a Pair.", 18, SOFT, false);
   } else if (btScan.empty()) {
     c.box(602, 84, 856, 156, 14, CARD);
     const std::string msg = !btScanState.empty() ? btScanState : "No commas found yet";
     fit(c, 1030, 144, msg, 24, 800, !btScanState.empty() ? AMBER : WHITE, true, MIDDLE, 0.7f);
-    c.text(1030, 184, "With ignition off: open Companion \u203a Pair on comma, then Scan.", 18, SOFT, false);
+    c.text(1030, 184, "Turn the truck off. On the comma, open Companion \u203a Pair. Then tap Scan.", 18, SOFT, false);
   } else {
     const int pages = std::max(1, ((int)btScan.size() + 5) / 6);
     const int page = std::clamp(btPage, 0, pages - 1);
@@ -396,16 +477,15 @@ void Settings::drawBtHub(Canvas& c) const {
     const bool canScan = btState != "off" && btScanState != "scanning";
     c.box(BT_SCAN.x, BT_SCAN.y, BT_SCAN.w, BT_SCAN.h, BT_SCAN.r, canScan ? TEAL : KEY);
     c.text(BT_SCAN.x + BT_SCAN.w / 2, BT_SCAN.y + BT_SCAN.h / 2, btScanState == "scanning" ? "Scanning\u2026" : "Scan", 22, canScan ? BLACK : FAINT);
-    if (btScan.size() <= 6)
-      c.text(808, 278, "Ignition off: Comma \u203a Companion \u203a Pair", 17, SOFT, false, LEFT);
+    if (btState == "off" || (btScanState != "scanning" && !btScan.empty() && btScan.size() <= 6))  // else the card says it
+      c.text(808, 278, "Turn the truck off. On the comma, open Companion \u203a Pair.", 17, SOFT, false, LEFT);
   }
 }
 
 bool Settings::btHubButton(float x, float y, Box& b) const {
-  if (in(CLOSE_BTN, x, y)) { b = CLOSE_BTN; return true; }
+  if (in(BACK_BTN, x, y)) { b = BACK_BTN; return true; }
   if (btPairState == BpBle::PAIR_WORKING) return false;
   if (btState == "paired") {
-    if (btLive && in(BT_BOOKMARK, x, y)) { b = BT_BOOKMARK; return true; }
     if (in(BT_FORGET, x, y)) { b = BT_FORGET; return true; }
     return false;
   }
@@ -422,14 +502,9 @@ bool Settings::btHubButton(float x, float y, Box& b) const {
 }
 
 void Settings::tapBtHub(float x, float y) {
-  if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
+  if (in(BACK_BTN, x, y)) { question = CONNECTION; return; }
   if (btPairState == BpBle::PAIR_WORKING) return;
   if (btState == "paired") {
-    if (btLive && in(BT_BOOKMARK, x, y)) {
-      btBookmarkAsked = true;
-      note = "Bookmarking drive moment\u2026";
-      return;
-    }
     if (in(BT_FORGET, x, y)) {
       btForgetAsked = true;
       btState = "ready";
@@ -534,79 +609,52 @@ void Settings::tapBtCode(float x, float y) {
   if (k >= 0 && typed.size() < 6) typed += (char)(k < 5 ? '1' + k : k == 10 ? '0' : '0' + k);
 }
 
-// ===== Device Hub =====
-static const Box DEV_RENAME{1254, 98, 186, 64, 12};
-static const Box DEV_MINUS{620, 234, 82, 54, 10}, DEV_PLUS{884, 234, 82, 54, 10}, DEV_EV{976, 234, 80, 54, 10};
-static const Box DEV_WAKE_OFF{1102, 244, 162, 46, 10}, DEV_WAKE_ON{1274, 244, 168, 46, 10};
+// ===== This screen =====
+static Box deviceCard(int k) { return {598 + k % 3 * 289.0f, 78 + k / 3 * 116.0f, 282, 108, 14}; }
+static Box half(int card, int k) { const Box b = deviceCard(card); return {b.x + 14 + k * 130, b.y + 44, 124, 52, 10}; }  // one of two choices
+static const Box DEV_RENAME{756, 122, 110, 52, 10};
+static const Box DEV_MINUS{901, 122, 56, 52, 10}, DEV_PLUS{1043, 122, 56, 52, 10}, DEV_EV{1105, 122, 54, 52, 10};
+static const Box DEV_RESTART{1190, 238, 254, 52, 10};
+static const struct { int card; const char* key; } CHOICES[3] = {{2, "wake"}, {3, "flip"}, {4, "demo"}};
 
 void Settings::drawDeviceHub(Canvas& c) const {
-  c.box(584, 4, 888, 312, 18, PANEL);
-  c.text(604, 29, "Device", 24, WHITE, true, LEFT);
-  c.text(604, 56, "Customize this screen for your vehicle", 17, SOFT, false, LEFT);
-  c.box(CLOSE_BTN.x, CLOSE_BTN.y, CLOSE_BTN.w, CLOSE_BTN.h, CLOSE_BTN.r, KEY);
-  c.text(CLOSE_BTN.x + CLOSE_BTN.w / 2, CLOSE_BTN.y + CLOSE_BTN.h / 2, "Close", 22, WHITE);
+  subPage(c, "This screen", "Name, gas tank and how it starts");
+  static const char* const names[6] = {"Name", "Gas tank (for average mpg)", "Startup animation", "Screen direction", "Demo drive", "Takes about 11 seconds"};
+  for (int k = 0; k < 6; k++) { const Box b = deviceCard(k); c.box(b.x, b.y, b.w, b.h, b.r, CARD); c.text(b.x + 16, b.y + 24, names[k], 17, SOFT, false, LEFT); }
+  const auto button = [&](const Box& b, const char* says, float size, Rgb k = KEY, Rgb ink = WHITE) { c.box(b.x, b.y, b.w, b.h, b.r, k); fit(c, b.x + b.w / 2, b.y + b.h / 2, says, size, b.w - 12, ink, true, MIDDLE); };
 
-  // Device Name card
-  c.box(602, 82, 856, 96, 14, CARD);
-  c.text(622, 102, "Device name", 16, SOFT, false, LEFT);
-  fit(c, 622, 134, deviceName, 30, 610, WHITE, true, LEFT, 0.7f);
-  const std::string host = hostSlug(deviceName) + ".local";
-  c.text(622, 162, host.c_str(), 16, TEAL, false, LEFT);
-  c.box(DEV_RENAME.x, DEV_RENAME.y, DEV_RENAME.w, DEV_RENAME.h, DEV_RENAME.r, TEAL);
-  c.text(DEV_RENAME.x + DEV_RENAME.w / 2, DEV_RENAME.y + DEV_RENAME.h / 2, "Rename", 24, BLACK);
+  fit(c, 614, 140, deviceName, 24, 134, WHITE, true, LEFT, 0.6f);
+  fit(c, 614, 166, hostSlug(deviceName) + ".local", 14, 134, FAINT, false, LEFT, 0.7f);
+  button(DEV_RENAME, "Rename", 19);
 
-  // Fuel Tank card
-  c.box(602, 190, 470, 112, 14, CARD);
-  c.text(622, 212, "Fuel tank (for ~mpg)", 17, SOFT, false, LEFT);
-  c.box(DEV_MINUS.x, DEV_MINUS.y, DEV_MINUS.w, DEV_MINUS.h, DEV_MINUS.r, KEY);
-  c.box(DEV_MINUS.x + 25, DEV_MINUS.y + 24, 32, 6, 3, WHITE);
-  char tankText[24];
-  if (tankTenths <= 0) snprintf(tankText, sizeof tankText, "Off (EV)");
-  else snprintf(tankText, sizeof tankText, "%.1f gal", tankTenths / 10.0f);
-  fit(c, 793, 261, tankText, 28, 166, tankTenths <= 0 ? SOFT : WHITE, true, MIDDLE, 0.7f);
-  c.box(DEV_PLUS.x, DEV_PLUS.y, DEV_PLUS.w, DEV_PLUS.h, DEV_PLUS.r, KEY);
-  c.box(DEV_PLUS.x + 25, DEV_PLUS.y + 24, 32, 6, 3, WHITE);
-  c.box(DEV_PLUS.x + 38, DEV_PLUS.y + 11, 6, 32, 3, WHITE);
-  c.box(DEV_EV.x, DEV_EV.y, DEV_EV.w, DEV_EV.h, DEV_EV.r, tankTenths <= 0 ? TEAL : KEY);
-  c.text(DEV_EV.x + DEV_EV.w / 2, DEV_EV.y + DEV_EV.h / 2, tankTenths <= 0 ? "Gas" : "EV", 20, tankTenths <= 0 ? BLACK : WHITE);
+  const bool gas = tankTenths > 0;
+  char tank[24]; if (gas) snprintf(tank, sizeof tank, "%.1f gal", tankTenths / 10.0f); else snprintf(tank, sizeof tank, "None");
+  for (const Box& b : {DEV_MINUS, DEV_PLUS}) { c.box(b.x, b.y, b.w, b.h, b.r, KEY); c.box(b.x + 15, b.y + 23, 26, 6, 3, WHITE); }
+  c.box(DEV_PLUS.x + 25, DEV_PLUS.y + 13, 6, 26, 3, WHITE);
+  fit(c, 1000, 148, tank, 21, 80, gas ? WHITE : SOFT, true, MIDDLE, 0.6f);
+  button(DEV_EV, "EV", 19, gas ? KEY : TEAL, gas ? WHITE : BLACK);
 
-  // Startup Screen card
-  c.box(1084, 190, 374, 112, 14, CARD);
-  c.text(1102, 210, "Startup screen", 17, SOFT, false, LEFT);
-  c.text(1102, 230, "BluePilot animation at power-on", 14, FAINT, false, LEFT);
-  const bool wakeOn = get("wake") == 1;
-  c.box(DEV_WAKE_OFF.x, DEV_WAKE_OFF.y, DEV_WAKE_OFF.w, DEV_WAKE_OFF.h, DEV_WAKE_OFF.r, !wakeOn ? TEAL : KEY);
-  c.text(DEV_WAKE_OFF.x + DEV_WAKE_OFF.w / 2, DEV_WAKE_OFF.y + DEV_WAKE_OFF.h / 2, "Off", 20, !wakeOn ? BLACK : WHITE);
-  c.box(DEV_WAKE_ON.x, DEV_WAKE_ON.y, DEV_WAKE_ON.w, DEV_WAKE_ON.h, DEV_WAKE_ON.r, wakeOn ? TEAL : KEY);
-  c.text(DEV_WAKE_ON.x + DEV_WAKE_ON.w / 2, DEV_WAKE_ON.y + DEV_WAKE_ON.h / 2, "On", 20, wakeOn ? BLACK : WHITE);
+  for (const auto& o : CHOICES) {
+    const Setting& s = at(o.key);
+    for (int k = 0; k < 2; k++) button(half(o.card, k), s.options[(size_t)k], 19, s.value == k ? TEAL : KEY, s.value == k ? BLACK : WHITE);
+  }
+  button(DEV_RESTART, "Restart this screen", 20, AMBER, BLACK);
 }
 
 bool Settings::deviceHubButton(float x, float y, Box& b) const {
-  for (const Box& k : {CLOSE_BTN, DEV_RENAME, DEV_MINUS, DEV_PLUS, DEV_EV, DEV_WAKE_OFF, DEV_WAKE_ON})
-    if (in(k, x, y)) { b = k; return true; }
+  for (const Box& k : {BACK_BTN, DEV_RENAME, DEV_MINUS, DEV_PLUS, DEV_EV, DEV_RESTART}) if (in(k, x, y)) { b = k; return true; }
+  for (const auto& o : CHOICES) for (int k = 0; k < 2; k++) if (in(half(o.card, k), x, y)) { b = half(o.card, k); return true; }
   return false;
 }
 
 void Settings::tapDeviceHub(float x, float y) {
-  if (in(CLOSE_BTN, x, y)) { question = NOTHING; return; }
-  if (in(DEV_RENAME, x, y)) { openKeyboard(KEY_NAME, "Device name", deviceName, "Save", 1, 20); return; }
-  if (in(DEV_MINUS, x, y)) {
-    tankTenths = tankTenths <= 80 ? 0 : tankTenths - 2;
-    save();
-    return;
-  }
-  if (in(DEV_PLUS, x, y)) {
-    tankTenths = tankTenths <= 0 ? 80 : std::min(360, tankTenths + 2);
-    save();
-    return;
-  }
-  if (in(DEV_EV, x, y)) {
-    tankTenths = tankTenths <= 0 ? 138 : 0;
-    save();
-    return;
-  }
-  if (in(DEV_WAKE_OFF, x, y)) { at("wake").value = 0; save(); return; }
-  if (in(DEV_WAKE_ON, x, y)) { at("wake").value = 1; save(); return; }
+  if (in(BACK_BTN, x, y)) { question = NOTHING; return; }
+  if (in(DEV_RENAME, x, y)) { openKeyboard(KEY_NAME, "Name", deviceName, "Save", 1, 20); return; }
+  if (in(DEV_RESTART, x, y)) { question = RESTART; return; }
+  const int tank = in(DEV_MINUS, x, y) ? (tankTenths <= 80 ? 0 : tankTenths - 2) : in(DEV_PLUS, x, y) ? (tankTenths <= 0 ? 80 : std::min(360, tankTenths + 2))
+                 : in(DEV_EV, x, y) ? (tankTenths <= 0 ? 138 : 0) : tankTenths;
+  if (tank != tankTenths) { tankTenths = tank; save(); return; }
+  for (const auto& o : CHOICES) for (int k = 0; k < 2; k++) if (in(half(o.card, k), x, y) && get(o.key) != k) { at(o.key).value = k; save(); return; }
 }
 
 // ===== Shared On-Screen QWERTY Keyboard =====

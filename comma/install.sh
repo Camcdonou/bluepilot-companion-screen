@@ -24,7 +24,7 @@
 #   3  Compatibility check failed (refused to install)
 set -euo pipefail
 
-INSTALLER_VERSION="0.7.2"
+INSTALLER_VERSION="0.7.3"
 DEST="${BP_DEST:-/data/companion-bt}"
 OPENPILOT_DIR="${BP_OPENPILOT:-/data/openpilot}"
 PARAMS_DIR="${BP_PARAMS:-/data/params/d}"
@@ -1007,7 +1007,7 @@ do_install() {
     done
     hook_note
     say ""
-    if [ -n "$NEW_PIN" ]; then say "${C_BOLD}Control PIN: $NEW_PIN${C_RESET}   Type it on the screen once: menu, Setup, Control PIN."; fi
+    if [ -n "$NEW_PIN" ]; then say "${C_BOLD}Control PIN: $NEW_PIN${C_RESET}   Type it on the screen once: menu, Setup, Connection."; fi
     if ! ls "$BP_BT_STATE_DIR"/bond-*.json >/dev/null 2>&1; then
       say "Next: pair the screen. On the comma: BluePilot Settings > Companion > Pair, then type the 6 digits on the screen."
     fi

@@ -25,7 +25,10 @@ inline uint32_t plus(uint32_t under, Rgb c, float k) {  // light added to what i
   return (uint32_t)std::min(r, 255) << 16 | (uint32_t)std::min(g, 255) << 8 | (uint32_t)std::min(b, 255);
 }
 
-struct Box { float x = 0, y = 0, w = 0, h = 0, r = 12; };
+struct Box {
+  float x = 0, y = 0, w = 0, h = 0, r = 12;
+  bool holds(float px, float py) const { return px >= x - 4 && px <= x + w + 4 && py >= y - 4 && py <= y + h + 4; }  // a little around it too
+};
 
 // Makes a colour look brighter than the lamp can: dark ones the most, white not at all, and all keep their hue. much: 0 to 256.
 inline uint32_t lifted(uint32_t p, uint32_t much) {

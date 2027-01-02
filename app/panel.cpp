@@ -200,18 +200,16 @@ void Panel::up() {
     }
     return;
   }
-  if (const int tab = Settings::tabAt(fromX, fromY); tab >= 0 && !settings.asking()) { settings.closeList(); for (Page& p : settingPages) p.age = 1e9f; openPage(Settings::tabPage(tab)); return; }
-  int go = -1;
+  if (const int tab = Settings::tabAt(fromX, fromY); tab >= 0 && !settings.asking()) { settings.closeList(); for (Page& p : settingPages) p.age = 1e9f; openPage(tab); return; }
   const int page = (int)lroundf(s.at);
   const bool swiped = fabsf(swipe) > 14 && settings.listing(page) && !settings.asking();
   if (swiped && fabsf(swipe) > 50) settings.turn(page, swipe < 0 ? 1 : -1);
-  if (swiped || settings.tap(page, fromX, fromY, go)) {
+  if (swiped || settings.tap(page, fromX, fromY)) {
     std::copy_n(settingPages[page].c.px.get(), (size_t)WIDE * TALL, before.px.get());
     blendPage = page; blend = 0; glide = 0;
     for (Page& p : settingPages) p.age = 1e9f;
   }
   if (settings.closeAfterUpdate) { settings.closeAfterUpdate = false; open = false; }
-  if (go >= 0) { if (abs(go - page) == 1) s.goal = go; else openPage(go); }
   if (settings.note) { told(settings.note, 3); settings.note = nullptr; }
 }
 
@@ -477,7 +475,7 @@ void Panel::refresh(Page& p, bool settings_, int i, const Health& health) {
 bool Panel::drawTiles(Canvas& c, const Health& health) {
   const int near = std::clamp((int)lroundf(sets.at), 0, Settings::PAGES - 1), wide = WIDE - TILES, shift = (int)lroundf(sets.at * wide);
   const bool gliding = blend < 1 && glide && near == blendPage;
-  if (settings.asking() || (blend < 1 && !glide) || (!gliding && shift == near * wide && litTab == Settings::tabOf(near))) return false;
+  if (settings.asking() || (blend < 1 && !glide) || (!gliding && shift == near * wide && litTab == (float)near)) return false;
   const auto fresh = [&](int i) -> Canvas& { Page& p = settingPages[i]; if (p.age > (raised < 1 ? 3 : 0.25f)) refresh(p, true, i, health); return p.c; };
   Canvas& now = fresh(near);
   std::copy_n(now.column(KEYS), (size_t)(TILES - KEYS) * TALL, c.column(KEYS));  // the numbers stay where they are
@@ -500,7 +498,7 @@ bool Panel::drawTiles(Canvas& c, const Health& health) {
       for (int x = std::max(TILES, from); x < std::min((int)WIDE, from + wide); x++) std::copy_n(page.column(x - from + TILES) + UNDER_TABS, rows, c.column(x) + UNDER_TABS);
     }
   }
-  Settings::drawTabs(c, litTab, sets.at);
+  Settings::drawTabs(c, litTab);
   return true;
 }
 
@@ -700,7 +698,7 @@ void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   if (fabsf((open ? 1 : 0) - raised) < 0.0015f && fabsf(rising) < 0.03f) { raised = open; rising = 0; }
   raised = std::clamp(raised, 0.0f, 1.0f);
   blend = std::min(1.0f, blend + dt / (glide ? 0.26f : 0.16f));
-  if (const float to = (float)Settings::tabOf(std::clamp((int)lroundf(sets.at), 0, Settings::PAGES - 1)); fabsf(to - litTab) < 0.004f || raised == 0) litTab = to;
+  if (const float to = (float)std::clamp((int)lroundf(sets.at), 0, Settings::PAGES - 1); fabsf(to - litTab) < 0.004f || raised == 0) litTab = to;
   else litTab += (to - litTab) * (1 - expf(-dt * 16));
   keyBlend = std::min(1.0f, keyBlend + dt / 0.18f);
   if (drive.mode == Drive::LOST) lostIt = true; else if (drive.mode == Drive::LIVE || drive.mode == Drive::DEMO) lostIt = false;

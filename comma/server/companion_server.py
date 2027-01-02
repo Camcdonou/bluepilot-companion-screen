@@ -79,7 +79,7 @@ AICBM_PAGE = (
 )
 # Our own setting, among A-ICBM's: not a param but a file that auto_eco.py looks for when the truck starts. It is only
 # offered while A-ICBM runs that (aicbm_link.patch), which a BluePilot update takes out.
-AUTO_ECO = {"key": "CompanionAutoEco", "widget": "toggle", "title": "Eco after every start",
+AUTO_ECO = {"key": "CompanionAutoEco", "widget": "toggle", "title": "Start in Eco",
             "description": "Presses the drive mode button once the truck has started, until it says Eco. Only from Normal, and "
                            "only with sunnypilot on. A mode you pick yourself stays. Counts from the next start."}
 AUTO_ECO_ON = "/data/companion/auto_eco.on"

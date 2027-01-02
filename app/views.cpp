@@ -380,7 +380,7 @@ static void drawAfter(Canvas& c, const Drive& d, const History& h) {
   const float part = h.seconds > 1 ? (float)(h.driven / h.seconds) : 0;
   c.box(1064, 138, 392, 16, 8, {38, 48, 60}); if (part > 0.05f) c.box(1064, 138, 392 * part, 16, 8, TEAL);
   snprintf(t, sizeof t, "A-ICBM on %.0f%% of the time", part * 100); words(c, 1064, 170, t, 16, TEAL);
-  const struct { const char* name; int v; } count[2] = {{"Curves slowed for", h.curves}, {"Slower cars", h.cars}};
+  const struct { const char* name; int v; } count[2] = {{"Slowed for curves", h.curves}, {"Slowed for cars", h.cars}};
   const char* open = d.truck.opened();
   for (int i = 0; i < 2; i++) {
     const float x = 1048 + i * 216;
@@ -403,7 +403,7 @@ void drawLooking(Canvas& c, const Drive& d, const Health& hp, float cats) {
   if (d.answers) { title = "The comma is here"; a = "But A-ICBM isn't running."; b = "Is its USB adapter plugged in?"; titleC = dotC = AMBER; }
   else if (btParked) { title = "BluePilot parked"; a = "Connected over Bluetooth."; b = "Driving view starts at ignition"; titleC = GREEN; dotC = GREEN; }
   else if (btPaired) { title = "Looking for the comma"; btLine = "Bluetooth paired (" + hp.btSays + ")."; a = btLine.c_str(); b = "Connects when your comma wakes up"; }
-  else if (btReady) { title = "Pair your comma"; a = "Open Setup \u203a Bluetooth here"; b = "and Companion \u203a Pair on comma"; }
+  else if (btReady) { title = "Pair your comma"; a = "Open Setup \u203a Connection here"; b = "and Companion \u203a Pair on comma"; }
   else { title = "Starting Bluetooth"; a = "Waiting for the Bluetooth radio"; b = "This takes a few seconds"; }
   c.text(1066, 38, title, 29, titleC, true, LEFT);
   c.text(1066, 82, a, 22, SOFT, false, LEFT); c.text(1066, 112, b, 22, SOFT, false, LEFT);

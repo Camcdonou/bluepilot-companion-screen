@@ -4,7 +4,7 @@
 #include "settings.h"
 
 static const Rgb PANEL{24, 30, 38}, FAINT{150, 162, 176};
-static const Box CLOSE{1324, 14, 140, 70, 12}, GO{1064, 214, 392, 90, 14};
+static const Box GO{1064, 214, 392, 90, 14};
 static const float ASK_X = 644, ASK_Y = 30, ASK_W = 768, ASK_H = 260, YES_Y = ASK_Y + 158, YES_W = 360;
 static Box channelBox(int k) { return {604 + k * 222.0f, 214, 214, 90, 14}; }
 static bool in(const Box& b, float x, float y) { return x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4; }
@@ -88,13 +88,13 @@ const char* Settings::updateKey() const {
   }
 }
 
-void Settings::updateTile(Canvas& c) const {
-  char t[48]; Rgb k = WHITE;
+std::string Settings::updateSays(Rgb& k) const {
+  char t[48];
   snprintf(t, sizeof t, "%s", version.c_str());
   if (update.state == Update::GETTING) {
     const std::string spd = formatSpeed(update.speedBps);
     if (!spd.empty()) snprintf(t, sizeof t, "%d%%, %s", update.percent, spd.c_str());
-    else snprintf(t, sizeof t, "Getting it, %d%%", update.percent);
+    else snprintf(t, sizeof t, "Downloading, %d%%", update.percent);
     k = TEAL;
   } else if (update.busy()) { snprintf(t, sizeof t, update.state == Update::TRYING ? "Trying it out" : "Installing"); k = TEAL; }
   else if (update.state == Update::READY && !update.older(version)) {
@@ -102,14 +102,24 @@ void Settings::updateTile(Canvas& c) const {
     else snprintf(t, sizeof t, "%s is ready", update.version.c_str());
     k = TEAL;
   } else if (update.state == Update::FAILED) { snprintf(t, sizeof t, "Didn't work"); k = AMBER; }
-  tile(c, cellBox(2), "Updates", t, k);
+  return t;
+}
+
+const char* Settings::updateMore() const {  // and what goes under it
+  if (update.busy()) return "Keep the power on";
+  if (!homeThere) return "Needs Wi-Fi";
+  switch (update.state) {
+    case Update::READY: return update.older(version) ? "An older one is out" : "Ready to install";
+    case Update::NONE: case Update::DONE: return "Up to date";
+    case Update::CHECKING: return "Checking\u2026";
+    case Update::FAILED: return "Tap to see why";
+    case Update::NOTHING: return "None out yet";
+    default: return "Not checked yet";
+  }
 }
 
 void Settings::drawUpdates(Canvas& c) const {
-  c.box(584, 4, 888, 312, 18, PANEL);
-  c.text(604, 34, "Updates", 24, WHITE, true, LEFT);
-  c.text(604, 66, ("You have " + version).c_str(), 18, SOFT, false, LEFT);
-  c.box(CLOSE.x, CLOSE.y, CLOSE.w, CLOSE.h, CLOSE.r, KEY); c.text(CLOSE.x + CLOSE.w / 2, CLOSE.y + CLOSE.h / 2, "Close", 25, WHITE);
+  subPage(c, "Updates", "You have " + version);
 
   const bool dev = get("updates") == 1;
   const std::string& v = update.version;
@@ -160,7 +170,7 @@ void Settings::drawUpdates(Canvas& c) const {
   if (part >= 0) { c.box(604, 178, 852, 16, 8, KEY); if (part > 0) c.box(604, 178, std::max(16.0f, 852 * std::min(1.0f, part)), 16, 8, TEAL); }
   fit(c, 604, 156, small, 20, 852, SOFT, false, LEFT, 0.6f);
 
-  static const char* const what[2][2] = {{"Stable", "Tried on drives first"}, {"Dev", "Newest, can have bugs"}};
+  static const char* const what[2][2] = {{"Stable", "Road tested"}, {"Dev", "Newest, can have bugs"}};
   for (int i = 0; i < 2; i++) {
     const Box b = channelBox(i); const bool on = i == (dev ? 1 : 0);
     c.box(b.x, b.y, b.w, b.h, b.r, on ? TEAL : KEY);
@@ -193,7 +203,7 @@ void Settings::drawUpdateConfirm(Canvas& c) const {
 }
 
 bool Settings::updateButton(float x, float y, Box& b) const {
-  if (in(CLOSE, x, y)) { b = CLOSE; return true; }
+  if (in(BACK_BTN, x, y)) { b = BACK_BTN; return true; }
   if (in(GO, x, y)) { b = GO; return updateKey(); }
   for (int i = 0; i < 2; i++) if (in(channelBox(i), x, y)) { b = channelBox(i); return !update.busy(); }
   return false;
@@ -208,10 +218,10 @@ bool Settings::updateConfirmButton(float x, float y, Box& b) const {
 }
 
 void Settings::tapUpdates(float x, float y) {
-  if (in(CLOSE, x, y)) { question = NOTHING; return; }
+  if (in(BACK_BTN, x, y)) { question = NOTHING; return; }
   const char* const key = updateKey();
   if (in(GO, x, y) && key) {
-    if (!homeThere) { readSavedWifi(); wifiSub = 0; wifiPage = 0; question = WIFI; return; }
+    if (!homeThere) { openWifi(UPDATES); return; }
     if (update.state != Update::READY) { promptedVersion.clear(); updateAsked = "look"; update.state = Update::CHECKING; return; }
     if (rolling) { note = "Park first: the screen goes dark for a moment"; return; }
     openUpdateConfirm(false);
