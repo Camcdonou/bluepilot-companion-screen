@@ -65,6 +65,7 @@ void Panel::down(float x, float y) {
     if (!inReverse && x > b.x - 30 && x < b.x + b.w + 30 && y > b.y - 24 && y < b.y + b.h + 24) { press.box = b; press.on = press.down = true; }
     return;
   }
+  if (const Drive::Alert::Level l = alerts.now().level; l == Drive::Alert::ALL || (l >= Drive::Alert::LOUD && x >= KEYS)) { held = -1; press = {}; return; }  // what is under it can't be seen
   held = keyAt(x, y);
   press = {};
   press.x = x; press.y = y;
@@ -305,6 +306,7 @@ void Panel::drawNumbers(Canvas& c) {
   if (known) snprintf(t, sizeof t, "%.0f", drive.mph); else snprintf(t, sizeof t, "\u2013");
   c.text(532, 206, t, drive.mph < 99.5f ? 104 : 72, WHITE); c.text(532, 273, "mph", 23, SOFT, false);
 
+  if (blockedR < 0.5f) {  // the red light would hide them
   speedSign(c, 1236, 174, drive.limit);
   c.box(1344, 150, 124, 146, 14, card, shade);
   if (!drive.cruising()) {
@@ -312,6 +314,7 @@ void Panel::drawNumbers(Canvas& c) {
     c.text(1406, 278, !known ? "no comma" : drive.off ? "is off" : drive.paused ? "paused" : "cruise off", 19, known && (drive.off || drive.paused) ? RED : SOFT, false);
   }
   else { snprintf(t, sizeof t, "%.0f", drive.target); c.text(1406, 200, t, 86, tone); c.text(1406, 254, "A-ICBM", 21, WHITE); c.text(1406, 278, "target", 19, SOFT, false); }
+  }
 
   if (reason > 0.02f) {
     const float x = reasonX(), w = 1468 - x, y = 8 - (1 - reason) * 24;
@@ -336,7 +339,7 @@ bool Panel::explain(float dt) {
     why = r;
     return true;
   }
-  const bool over_ = why.kind == GONE || why.kind == WARNING || why.kind == OFF || why.kind == PAUSED;  // these aren't true any more when they end
+  const bool over_ = why.kind == GONE || why.kind == WARNING || why.kind == OFF || why.kind == PAUSED || why.kind == SAYS || why.kind == LANE_ || why.kind == NOTICE;  // these aren't true any more when they end
   if (showing && !over_ && shownFor < READING && r.urgent <= why.urgent) {  // time to read it, told as what it was
     if (why.kind == CURVE || why.kind == CAR || why.kind == ROAD_) {
       snprintf(why.title, sizeof why.title, why.kind == CURVE ? "Slowed for a curve" : why.kind == CAR ? "Slower car ahead" : "Slowed for the road");
@@ -347,6 +350,16 @@ bool Panel::explain(float dt) {
   if (!r.kind) { if (showing && reason < 0.02f) why.kind = NOTHING; if (showing) shownFor = READING; return false; }  // it fades away as it was
   why = r; why.want = drive.wanted(); why.least = drive.target > 0 ? drive.target : 999; shownFor = 0;
   return true;
+}
+
+void Panel::says(Reason& r, const Drive::Alert& a) const {  // BluePilot's words: a long title goes on below
+  std::string one = a.title, two = a.detail;
+  if (const size_t colon = one.find(": "); one.size() > 24 && two.empty() && colon != std::string::npos) { two = one.substr(colon + 2); one.resize(colon); }
+  if (one.size() > 26) if (const size_t at = one.rfind(' ', 24); at != std::string::npos) { two = one.substr(at + 1) + (two.empty() ? "" : ". " + two); one.resize(at); }
+  std::string three;
+  if (two.size() > 34) if (const size_t at = two.rfind(' ', 34); at != std::string::npos) { three = two.substr(at + 1); two.resize(at); }
+  r.colour = a.amber ? AMBER : TEAL; r.kind = SAYS; r.urgent = a.amber ? 4 : 2;
+  snprintf(r.title, sizeof r.title, "%s", one.c_str()); snprintf(r.one, sizeof r.one, "%s", two.c_str()); snprintf(r.two, sizeof r.two, "%s", three.c_str());
 }
 
 void Panel::news(Reason& r, float dt) {
@@ -361,7 +374,15 @@ void Panel::news(Reason& r, float dt) {
   if (drive.limit != limitWas) { if (limitWas > 0 && drive.limit > 0) limitNew = READING; limitWas = drive.limit; }
   limitNew = std::max(0.0f, limitNew - dt);
   const History::Warning& w = history.warning();
-  if (w.id) {
+  const Drive::Alert& a = drive.alert;
+  if (a.level == Drive::Alert::CARD && a.amber) { says(r, a); }
+  else if (drive.laneTo && !drive.laneBlocked) {
+    r.colour = TEAL; r.kind = LANE_; r.urgent = 4;
+    const char* to = drive.laneTo > 0 ? "right" : "left";
+    snprintf(r.title, sizeof r.title, "Changing lanes");
+    if (drive.laneWaits) { snprintf(r.one, sizeof r.one, "Steer %s to start", to); snprintf(r.two, sizeof r.two, "Once it's safe"); } else snprintf(r.one, sizeof r.one, "Moving %s", to);
+  } else if (drive.laneBlocked) {  // the red side says it
+  } else if (w.id) {
     r.kind = WARNING; r.urgent = 4;
     snprintf(r.title, sizeof r.title, "%s", w.title.c_str()); snprintf(r.one, sizeof r.one, "%s", w.text.c_str()); snprintf(r.two, sizeof r.two, "Tap to hide");
   } else if (drive.off) {
@@ -372,6 +393,11 @@ void Panel::news(Reason& r, float dt) {
     r.colour = RED; r.kind = PAUSED; r.urgent = 3;
     snprintf(r.title, sizeof r.title, "A-ICBM paused");
     snprintf(r.one, sizeof r.one, "It won't change your speed"); snprintf(r.two, sizeof r.two, "Tap PAUSED to start again");
+  } else if (drive.notice) {
+    const bool light = drive.notice == Drive::GREEN_LIGHT;
+    r.colour = GREEN; r.kind = NOTICE; r.urgent = 2;
+    snprintf(r.title, sizeof r.title, light ? "Green light" : "Car ahead left"); snprintf(r.one, sizeof r.one, light ? "Look before you go" : "The car in front has pulled away");
+  } else if (a.level == Drive::Alert::CARD) { says(r, a);
   } else if (drive.why == Drive::CURVE) {
     r.kind = CURVE; r.urgent = 2;
     const char* side = drive.bends > 0 ? "right" : "left";
@@ -421,6 +447,8 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
   if (onMap) map.draw(c, drive, KEYS, reason > 0.02f ? reasonX() - 10 : WIDE); else drawRoad(c, drive, KEYS);
   // someone beside: light from that edge of the road, never over the keys
   c.x0 = KEYS;
+  if (blockedL > 0.02f) drawBlocked(c, -1, blockedL, laneFor);
+  if (blockedR > 0.02f) drawBlocked(c, 1, blockedR, laneFor);
   for (int s = 0; s < 2; s++) {
     const float k = s ? sideR : sideL;
     if (k < 0.02f) continue;
@@ -451,9 +479,10 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
     at += w + 10;
   };
   const Truck& t = drive.truck;
-  if (std::isfinite(t.outside)) { char s[16]; snprintf(s, sizeof s, "%d\u00b0F", (int)lroundf(t.outside)); chip(s, t.outside <= 37 ? Rgb{70, 200, 255} : WHITE); }
-  if (!t.mode.empty()) chip(t.mode, t.mode == "Eco" ? GREEN : WHITE);
-  if (const Drive::Power runs = drive.power(); runs != Drive::UNKNOWN && std::isfinite(t.wheelKw)) {  // how hard it works, up; and what it wins back, down
+  const bool calm = !drive.laneTo;  // a lane change is enough to look at
+  if (calm && std::isfinite(t.outside)) { char s[16]; snprintf(s, sizeof s, "%d\u00b0F", (int)lroundf(t.outside)); chip(s, t.outside <= 37 ? Rgb{70, 200, 255} : WHITE); }
+  if (calm && !t.mode.empty()) chip(t.mode, t.mode == "Eco" ? GREEN : WHITE);
+  if (const Drive::Power runs = drive.power(); calm && runs != Drive::UNKNOWN && std::isfinite(t.wheelKw)) {  // how hard it works, up; and what it wins back, down
     const Rgb k = runs == Drive::GAS ? Rgb{255, 140, 66} : runs == Drive::CHARGING ? Rgb{70, 200, 255} : GREEN;
     c.box(608, 150, 58, 146, 14, {10, 14, 18}, 0.72f - 0.34f * drive.night);
     c.box(630, 164, 14, 96, 7, {60, 72, 84});
@@ -462,6 +491,7 @@ void Panel::drawRoadView(Canvas& c, bool onMap) {
     c.box(626, 226, 22, 2, 0, WHITE);
     c.text(637, 278, runs == Drive::GAS ? "Gas" : runs == Drive::CHARGING ? "Back" : "EV", 18, k);
   }
+  if (drive.laneTo) drawLaneArrows(c, drive.laneTo, drive.laneBlocked, laneFor);
   viewDots(c, onMap ? MAP : ROAD);
   c.x0 = 0;
   drive.night = roadNight;
@@ -638,6 +668,11 @@ void Panel::draw(Canvas& c, float dt, const Health& health) {
   }
   shift(dt);
   if (plain) drawPlain(c, dt); else drawAll(c, dt, health);
+  alerts.step(drive, dt);
+  if (waking >= WAKE_LASTS - WAKE_FADES && alerts.now().level) {
+    drawAlert(c, drive, alerts.now(), alerts.age);
+    if (plain && alerts.now().level != Drive::Alert::ALL) c.fill(0, KEYS, BLACK);
+  }
   if (fade < 1) {
     fade = std::min(1.0f, fade + dt / 0.3f);
     const uint32_t k = (uint32_t)(fade * 256);
@@ -669,7 +704,10 @@ void Panel::drawPlain(Canvas& c, float dt) {
 
 void Panel::drawAll(Canvas& c, float dt, const Health& health) {
   const auto ease = [&](float& v, bool on) { v += ((on ? 1 : 0) - v) * (1 - expf(-dt * 9)); };
-  ease(sideL, drive.besideLeft); ease(sideR, drive.besideRight); ease(reason, explain(dt));
+  const bool redL = drive.laneBlocked && drive.laneTo < 0, redR = drive.laneBlocked && drive.laneTo > 0;
+  laneFor = drive.laneTo ? laneFor + dt : 0;
+  ease(blockedL, redL); ease(blockedR, redR);
+  ease(sideL, drive.besideLeft && !redL); ease(sideR, drive.besideRight && !redR); ease(reason, explain(dt));
   if (!orders.note.empty()) { told(orders.note, 4); orders.note.clear(); }
   note = std::max(0.0f, note - dt);
   for (Page& p : viewPages) p.age += dt;

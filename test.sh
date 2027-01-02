@@ -220,10 +220,31 @@ try:
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
     c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
     r3 = json.loads(c.recv(4096).decode().splitlines()[0])
-    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.7.3"
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.8.0"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
+PY'
+
+# --- BluePilot's alerts and lane changes go along ---
+ok "the add-on passes on alerts, lane changes and the green light" 'python3 -B - "$here/comma/bp_rfcomm_bridge.py" << "PY"
+import importlib.util, sys
+from types import SimpleNamespace as N
+spec = importlib.util.spec_from_file_location("bridge", sys.argv[1]); b = importlib.util.module_from_spec(spec); sys.modules["bridge"] = b; spec.loader.exec_module(b)
+its = {"speedMps": 20.0, "accelMps2": 0.0, "steeringDeg": 0.0, "brakeLights": False, "leftBlindspot": True, "rightBlindspot": False}
+frame = {"car": its, "assist": {"setSpeedKph": 80, "status": "engaged"}, "reverse": False, "path": {"x": [], "y": []}, "lanes": [], "edges": [], "leads": [],
+         "speedLimit": None, "hybrid": {}, "roadName": ""}
+def words(**more): return b.BluePilotFeed()._words({**frame, **more}, N(gearShifter="drive"), N(action=N(desiredAcceleration=0.0)), 1e9)
+assert not {"alert", "lane_change", "notice"} & words().keys()                          # an older BluePilot, or nothing to say
+assert not {"alert", "lane_change", "notice"} & words(alert=None, laneChange=None, e2eAlert=None).keys()
+d = words(alert={"title": "Car Detected\nin Blindspot", "detail": None, "status": "prompt", "size": "small", "event": "laneChangeBlocked", "steerRequired": False},
+          laneChange="left", laneChangeState="preLaneChange")
+assert d["alert"] == {"title": "Car Detected in Blindspot", "detail": "", "status": "prompt", "size": "small", "event": "laneChangeBlocked"}, d
+assert d["lane_change"] == {"to": "left", "state": "preLaneChange"} and words(e2eAlert="greenLight")["notice"] == "greenLight"
+class Feed: state = staticmethod(lambda: d)
+class Ours: call = staticmethod(lambda op, body: (200, {"state": {"alert": {"title": "old"}, "target_mph": 40}, "age_s": 0.1}))
+s = b.whole_state(Ours, Feed)[1]["state"]
+assert s["alert"] is d["alert"] and s["target_mph"] == 40
 PY'
 
 # --- the add-on's lock: only a device paired with BluePilot, once one has been here ---
@@ -305,7 +326,7 @@ assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enab
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.3"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
 assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
 assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
@@ -318,7 +339,7 @@ assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_rel
 open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "upgrade"
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.3"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
 
 # 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
 bad_src = os.path.join(tmp, "bad_src")
@@ -326,7 +347,7 @@ shutil.copytree(src_dir, bad_src, dirs_exist_ok=True)
 open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
 rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
 assert rc == 3 and not d["ok"] and not d["compatible"]
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.7.3"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.8.0"
 
 # 7. Headless uninstall removes add-on & unit while leaving openpilot intact
 rc, d = run("--headless", "--uninstall", "--json")

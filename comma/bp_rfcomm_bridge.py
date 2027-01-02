@@ -29,7 +29,7 @@ import urllib.request
 import zlib
 from typing import Any
 
-BRIDGE_VERSION = "0.7.3"
+BRIDGE_VERSION = "0.8.0"
 MIN_PYTHON = (3, 8)
 MS_TO_MPH = 2.2369362920544
 DEFAULT_PSM = 0x0080  # Dynamic LE L2CAP CoC PSM (128), works on AGNOS ControllerMode=le
@@ -304,6 +304,14 @@ class BluePilotFeed:
         aid = frame.get("parkAid")
         if aid and aid["rearOn"]:
             out["behind"] = {"near": [zone or 15 for zone in aid["rear"]], "cross": ""}  # 0 is a sensor that is off
+        said = frame.get("alert")
+        if said:  # what the comma itself shows, in its own words
+            out["alert"] = {"title": self._line(said.get("title")), "detail": self._line(said.get("detail")), "status": said.get("status"),
+                            "size": said.get("size"), "event": said.get("event")}
+        if frame.get("laneChange"):
+            out["lane_change"] = {"to": frame["laneChange"], "state": frame.get("laneChangeState")}
+        if frame.get("e2eAlert"):
+            out["notice"] = frame["e2eAlert"]
         place: dict[str, Any] = {}
         gps = self._heard("gpsLocationExternal", now, 5.0)
         if gps is not None and gps.hasFix and (gps.latitude or gps.longitude):
@@ -316,6 +324,10 @@ class BluePilotFeed:
         return out
 
     @staticmethod
+    def _line(words: Any) -> str:
+        return " ".join(str(words or "").split())[:80]
+
+    @staticmethod
     def _num(value: float, places: int) -> float | None:
         return round(float(value), places) if math.isfinite(value) else None
 
@@ -324,7 +336,7 @@ class BluePilotFeed:
         return [[round(x, 1), round(y, 2)] for x, y in zip(line["x"][::step], line["y"][::step]) if x <= 100.0]
 
 
-FROM_BLUEPILOT = ("model", "plan", "speed_limit", "gear", "steer_deg", "blind_spot")
+FROM_BLUEPILOT = ("model", "plan", "speed_limit", "gear", "steer_deg", "blind_spot", "alert", "lane_change", "notice")
 
 
 def whole_state(upstream: UpstreamHttp, feed: BluePilotFeed) -> tuple[int, Any]:

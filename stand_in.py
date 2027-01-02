@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Stands in for the comma, to try Tiny Tina without a truck. Answers GET /state like companion_server.py does.
 
-    python3 stand_in.py [--port 8099] [--beacon] [--loop] [--reverse] [--off]
+    python3 stand_in.py [--port 8099] [--beacon] [--loop] [--reverse] [--off] [--alerts]
 
 A drive of 40 seconds: a straight, a curve to the right, a slower car, someone in the blind spot after dark, then no
 answers for 4 seconds, and in the end a comma whose A-ICBM has stopped. --beacon also tells the network it is here;
 leave it out when the real comma is on the same network. --reverse backs up for 14 seconds first.
---off has sunnypilot turned off, for the simple screen.
+--off has sunnypilot turned off, for the simple screen. --alerts shows BluePilot's alerts one after another, each for 4 seconds.
 """
 import argparse
 import http.server
@@ -79,18 +79,39 @@ def backing(t):  # past something on the left, then someone drives by
             "behind": {"near": [gap if gap < 5 else 15, gap if gap < 12 else 15, 15, 15] if t > 0.5 else None, "cross": "R" if t > 9 else ""}}
 
 
+SAYS = [  # title, detail, status, size, event; then which way the lane change goes, and how far it is
+    ("Pay Attention", "", "normal", "small", "driverDistracted1"), ("Pay Attention", "Driver Distracted", "prompt", "mid", "driverDistracted2"),
+    ("DISENGAGE IMMEDIATELY", "Driver Distracted", "critical", "full", "driverDistracted3"), ("TAKE CONTROL IMMEDIATELY", "Steering Temporarily Unavailable", "prompt", "full", "steerTempUnavailable"),
+    ("BRAKE!", "Risk of Collision", "critical", "full", "fcw"), ("Press Resume to Exit Standstill", "", "prompt", "small", "resumeRequired"),
+    ("Lane Change Unavailable: Road Edge", "", "prompt", "small", "laneChangeRoadEdge"), ("Steer Left to Start Lane Change Once Safe", "", "normal", "small", "preLaneChangeLeft", "left", "preLaneChange"),
+    ("Car Detected in Blindspot", "", "prompt", "small", "laneChangeBlocked", "left", "preLaneChange"), ("Changing Lanes", "", "normal", "small", "laneChange", "left", "laneChangeStarting"),
+    ("Lane Departure Detected", "", "prompt", "small", "ldw"), ("Take Control", "Turn Exceeds Steering Limit", "prompt", "mid", "steerSaturated"),
+]
+
+
+def alerted(t):
+    k = int(t / 4) % (len(SAYS) + 2)
+    if k >= len(SAYS):
+        return {**state(1), "notice": ("greenLight", "leadDepart")[k - len(SAYS)]}
+    title, detail, status, size, event, *lane = SAYS[k]
+    return {**state(1), "alert": {"title": title, "detail": detail, "status": status, "size": size, "event": event},
+            "blind_spot": "L" if lane and event == "laneChangeBlocked" else "", "lane_change": {"to": lane[0], "state": lane[1]} if lane else None}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         t = time.monotonic() - START
         if self.server.loop:
             t %= 62 if self.server.reverse else 48
-        if 34 <= t < 38 and not self.server.reverse:
+        if 34 <= t < 38 and not self.server.reverse and not self.server.alerts:
             time.sleep(3)
             return
         now = state(t) if not self.server.reverse else backing(t) if t < 14 else state(t - 14)
+        if self.server.alerts:
+            now = alerted(t)
         if self.server.off:
             now = {**now, "engaged": False, "target_mph": 0, "source": "cruise", "control": {**now["control"], "dashcam": True}}
-        gone = t >= (54 if self.server.reverse else 40)
+        gone = t >= (54 if self.server.reverse else 40) and not self.server.alerts
         body = json.dumps({"state": None if gone else now, "age_s": 1e9 if gone else 0.1, "stale_s": 2.0, "control_ok": True}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -108,10 +129,11 @@ if __name__ == "__main__":
     a.add_argument("--loop", action="store_true", help="start over after 48 seconds")
     a.add_argument("--reverse", action="store_true")
     a.add_argument("--off", action="store_true", help="sunnypilot is turned off")
+    a.add_argument("--alerts", action="store_true", help="BluePilot's alerts, one after another")
     a.add_argument("--stop-after", type=float, default=0, help="seconds; 0 runs until it is stopped")
     a = a.parse_args()
     server = http.server.ThreadingHTTPServer(("", a.port), Handler)
-    server.daemon_threads, server.loop, server.reverse, server.off = True, a.loop, a.reverse, a.off
+    server.daemon_threads, server.loop, server.reverse, server.off, server.alerts = True, a.loop, a.reverse, a.off, a.alerts
     if a.beacon:
         def beacon():
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

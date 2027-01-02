@@ -184,13 +184,21 @@ brightness is always on Auto, whatever was set. Low tires and open doors are sti
 button. More brings the normal screens until the truck is turned off, with a Simple key to go back.
 A-ICBM's own `control.dashcam` says which it is; until it has, and from one that doesn't say, it's the normal screens.
 
+BluePilot's own alerts show too (`alerts`), and as there is no speaker, the more serious ones take more room. Small ones
+are a message on the road: a turn that is too tight, leaving your lane, a car in your blind spot. Only when you aren't watching
+or it is about to let go, "Pay Attention" and the like fill everything beside the keys in amber, and DISENGAGE does in red,
+with the speed still there. TAKE CONTROL and BRAKE! flash over the whole strip, keys too, two times a second and never
+faster. A lost link takes them away at once. Arrows show a lane change; when someone is in that lane, that side turns red.
+All this needs the comma add-on 0.8.0. Don't count on it: the comma's own screen and sounds come first.
+
 In reverse the truck from above takes over (`reverse`): the wheels' path, the
 truck's own four rear sensors, and its cross-traffic alert. Ford gives the sensors'
 steps no distance, so neither does Tina. The comma joins Tina's hotspot while still in
 Park, so that this is there for backing out.
 
 `python3 stand_in.py` plays the comma for 48 seconds, for trying it without a
-truck: `LIVE=1 COMMA=127.0.0.1 shot <folder> 10 10 10` draws pictures of it. `--off` has sunnypilot off.
+truck: `LIVE=1 COMMA=127.0.0.1 shot <folder> 10 10 10` draws pictures of it. `--off` has sunnypilot off. `--alerts` shows
+BluePilot's alerts one after another.
 
 ## Building
 

@@ -1,5 +1,6 @@
 // Everything on the strip: the keys on the left, and on the right the views to swipe between or the settings.
 #pragma once
+#include "alerts.h"
 #include "canvas.h"
 #include "drive.h"
 #include "history.h"
@@ -83,6 +84,8 @@ class Panel {
   bool finger = false, dragging = false;
   float fromX = 0, fromY = 0, fromAt = 0, lastX = 0, lastMoved = 0, clock = 0, touched = 0;
   float mapNight = -1;         // how dark the map is, 0 to 1; its setting can differ from the road's
+  AlertShow alerts;            // BluePilot's, when they take more than a card
+  float laneFor = 0, blockedL = 0, blockedR = 0;  // seconds of this lane change; how red each side is
   float sideL = 0, sideR = 0, reason = 0, note = 0;
   std::string noteText;
   float swipe = 0;             // across a list
@@ -107,9 +110,10 @@ class Panel {
   Canvas under{WIDE, TALL};  // the button, taken from the picture to draw it pushed in
   // What A-ICBM is doing and why, or what is wrong. kind: what it is about, as only something more urgent takes its place too soon.
   struct Reason { char title[40] = "", one[56] = "", two[56] = ""; Rgb colour = AMBER; int kind = 0, urgent = 0; float want = 0, least = 0; } why;
-  enum { NOTHING, GONE, WARNING, OFF, PAUSED, CURVE, CAR, ROAD_, SHARP, NEXT, LIMIT };
+  enum { NOTHING, GONE, WARNING, OFF, PAUSED, SAYS, LANE_, NOTICE, CURVE, CAR, ROAD_, SHARP, NEXT, LIMIT };
   static constexpr float READING = 6;  // seconds that it stays at least
   bool explain(float dt);      // which one to show; false: none
+  void says(Reason& r, const Drive::Alert& a) const;  // BluePilot's own words on it
   void news(Reason& r, float dt);  // what there is to tell now; kind NOTHING: nothing
   float shownFor = 0;
   float reasonX() const;       // where its card begins

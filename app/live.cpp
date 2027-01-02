@@ -73,6 +73,12 @@ void Drive::hear(const Json& answer) {
   leadSeconds = lead > 0 && heard > 5 ? lead / (heard * MS) : 0;
   const std::string& side = s["blind_spot"].text;
   besideLeft = side.find('L') != std::string::npos; besideRight = side.find('R') != std::string::npos;
+  const std::string& to = s["lane_change"]["to"].text;
+  laneTo = to == "left" ? -1 : to == "right" ? 1 : 0;
+  laneWaits = laneTo && s["lane_change"]["state"].text == "preLaneChange";
+  const Json& a = s["alert"];
+  hearAlert(a["title"].text.substr(0, 80), a["detail"].text.substr(0, 80), a["status"].text, a["size"].text, a["event"].text);
+  notice = s["notice"].text == "greenLight" ? GREEN_LIGHT : s["notice"].text == "leadDepart" ? LEAD_LEFT : NO_NOTICE;
   light = (int)s["light"].value(-1);
   reverse = s["gear"].text == "reverse";
   steer = s["steer_deg"].value();
@@ -170,6 +176,7 @@ void Drive::follow(float dt, float silence) {
     why = STEADY; engaged = braking = besideLeft = besideRight = paused = off = nativeOnly = false;
     street.clear(); nextLimit = bendMph = 0; here.known = false;
     reverse = sensed = crossLeft = crossRight = false; steer = NAN;
+    alert = {}; laneTo = 0; laneWaits = laneBlocked = false; notice = NO_NOTICE;
     lanes.clear(); edges.clear(); path.at.clear();
     truck = said = Truck(); gasFor = slipFor = 0;
     return;

@@ -54,6 +54,18 @@ struct Drive {
   int bends = 0;                 // the curve that is coming: 1 to the right, -1 to the left, 0 not known
   float lead = 0, leadSeconds = 0, leadMph = 0;  // metres to the car ahead, 0: none
   bool besideLeft = false, besideRight = false;
+  // What BluePilot itself has to say. How serious it is decides how much of the strip it takes.
+  struct Alert {
+    enum Level { NONE, CARD, LOUD, FIRM, ALL } level = NONE;
+    enum Icon { SIGN, EYE, WHEEL, BRAKE } icon = SIGN;
+    std::string title, detail;
+    bool amber = false;
+  } alert;
+  void hearAlert(const std::string& title, const std::string& detail, const std::string& status, const std::string& size, const std::string& event);  // after laneTo is known
+  int laneTo = 0;                // the lane it changes to: -1 left, 1 right, 0 none
+  bool laneWaits = false;        // for a nudge on the wheel
+  bool laneBlocked = false;      // someone is there
+  enum Notice { NO_NOTICE, GREEN_LIGHT, LEAD_LEFT } notice = NO_NOTICE;
   bool reverse = false;
   float steer = NAN;             // degrees the wheel is turned, left is positive
   bool sensed = false;           // the truck's rear sensors work, and these are what they say:

@@ -114,6 +114,7 @@ bool Drive::backOut() {  // of a parking spot: past a car on the right side, wit
 void Drive::pretend(float dt) {
   if (clock == 0) { offset = 3; preset = 2; set = 45; does = 0; automatic = engaged = true; }
   mode = DEMO; away = 0;
+  alert = {}; laneTo = 0; laneWaits = laneBlocked = false; notice = NO_NOTICE;
   clock += dt;
   truck.rpm = 0; truck.wheelKw = 0; truck.gas = 88 - fmodf(clock, 1200) / 60; truck.outside = 29; truck.inside = 71; truck.engine = 192; truck.battery = 62 + 6 * sinf(clock / 25);
   for (int i = 0; i < 4; i++) truck.tire[i] = i == 2 ? 34 : 35;
@@ -153,6 +154,16 @@ void Drive::pretend(float dt) {
     }
   }
   besideRight = s > 1450 && s < 1640; besideLeft = s > 3480 && s < 3640;
+
+  // what BluePilot would say: a lane change that has to wait, looking away for too long, and the two worst
+  if (clock < 21) notice = GREEN_LIGHT;
+  if (s > 1330 && s < 1760) { laneTo = 1; laneWaits = s < 1640; if (besideRight) hearAlert("Car Detected in Blindspot", "", "prompt", "small", "laneChangeBlocked"); }
+  if (s > 2000 && s < 2090) hearAlert("Pay Attention", "", "normal", "small", "driverDistracted1");
+  else if (s >= 2090 && s < 2190) hearAlert("Pay Attention", "Driver Distracted", "prompt", "mid", "driverDistracted2");
+  else if (s >= 2190 && s < 2300) hearAlert("DISENGAGE IMMEDIATELY", "Driver Distracted", "critical", "full", "driverDistracted3");
+  else if (s > 3960 && s < 4030) hearAlert("Touch Steering Wheel", "Driver Unresponsive", "prompt", "mid", "driverUnresponsive2");
+  else if (s > 4300 && s < 4370) hearAlert("TAKE CONTROL IMMEDIATELY", "LKAS Fault: Restart the Car", "critical", "full", "steerUnavailable");
+  else if (s > 4430 && s < 4500) hearAlert("BRAKE!", "Risk of Collision", "critical", "full", "fcw");
 
   const float a = std::clamp((go - ms) * 1.1f, -2.4f, 1.3f);
   wants = a; does += (a - does) * std::min(1.0f, dt * 2.2f);
