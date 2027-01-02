@@ -220,7 +220,7 @@ try:
     assert r2["id"] == 2 and r2["code"] == 400 and "nothing to change" in r2["body"]["error"]
     c.sendall(b"{\"id\":3,\"op\":\"version\"}\n")
     r3 = json.loads(c.recv(4096).decode().splitlines()[0])
-    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.10.0"
+    assert r3["id"] == 3 and r3["code"] == 200 and r3["body"]["version"] == "0.10.1"
     c.close()
 finally:
     proc.terminate(); proc.wait(timeout=3); srv.shutdown()
@@ -359,7 +359,7 @@ assert not os.path.exists(dest) and not os.path.exists(os.path.join(bp_bt, "enab
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "install"
 assert os.path.isfile(os.path.join(dest, "bp_rfcomm_bridge.py"))
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.1"
 assert open(os.path.join(bp_bt, "enabled")).read().strip() == "1"
 assert open(os.path.join(bp_bt, "live-preview")).read().strip() == "1"
 assert os.path.isfile(os.path.join(sd_dir, "bp-companion-rfcomm.service"))
@@ -372,7 +372,7 @@ assert rc == 0 and d["ok"] and d["action"] == "noop" and d["addon"]["version_rel
 open(os.path.join(dest, "VERSION"), "w").write("0.3.0\n")
 rc, d = run("--headless", "--install", "--source", src_dir, "--json")
 assert rc == 0 and d["ok"] and d["action"] == "upgrade"
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.1"
 
 # 6. Broken/incompatible candidate file is rejected (exit 3) without clobbering installed file
 bad_src = os.path.join(tmp, "bad_src")
@@ -380,7 +380,7 @@ shutil.copytree(src_dir, bad_src, dirs_exist_ok=True)
 open(os.path.join(bad_src, "bp_rfcomm_bridge.py"), "w").write("def broken(:\n")
 rc, d = run("--headless", "--install", "--force", "--source", bad_src, "--json")
 assert rc == 3 and not d["ok"] and not d["compatible"]
-assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.0"
+assert open(os.path.join(dest, "VERSION")).read().strip() == "0.10.1"
 
 # 7. Headless uninstall removes add-on & unit while leaving openpilot intact
 rc, d = run("--headless", "--uninstall", "--json")

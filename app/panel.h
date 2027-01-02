@@ -81,6 +81,7 @@ class Panel {
     int near = -1;             // the one closest to how fast it goes; -1: not shown yet
     bool held = false, moved = false;
     float from = 0, fromAt = 0, last = 0, lastMoved = 0, let = -99;  // let: when a finger last left it
+    float seen[4] = {-99};     // at, set, full and near as drawn: a finger moves it in between two pictures
   } strip;
   bool rollStrip(float dt);    // the same for it
   void drawStrip(Canvas& c);

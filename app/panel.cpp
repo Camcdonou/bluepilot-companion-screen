@@ -342,7 +342,6 @@ bool Panel::slideBar(float dt) {
 }
 
 bool Panel::rollStrip(float dt) {
-  const Strip was = strip;
   const bool known = drive.numbers();
   if (strip.held && (cannot(BAR) || !known || alerts.now().level == Drive::Alert::ALL)) strip.held = false;
   const float now = std::clamp((drive.mph - SLOWEST) / 5, 0.0f, SPEEDS - 1.0f), end = SPEEDS - 1;
@@ -360,11 +359,12 @@ bool Panel::rollStrip(float dt) {
   if (fabsf(set - strip.set) < 0.003f && fabsf(strip.setSpeed) < 0.05f) { strip.set = set; strip.setSpeed = 0; }
   const float full = drive.set % 5 == 0;
   strip.full += (full - strip.full) * (1 - expf(-dt * 18)); if (fabsf(full - strip.full) < 0.01f) strip.full = full;
-  return strip.at != was.at || strip.set != was.set || strip.full != was.full || strip.near != was.near;
+  return strip.at != strip.seen[0] || strip.set != strip.seen[1] || strip.full != strip.seen[2] || strip.near != strip.seen[3];
 }
 
 // The bar with the speeds on it. They fade at both ends, where there are more.
 void Panel::drawStrip(Canvas& c) {
+  strip.seen[0] = strip.at; strip.seen[1] = strip.set; strip.seen[2] = strip.full; strip.seen[3] = (float)strip.near;
   const Box& b = BOXES[BAR];
   const int ax = (int)b.x, bx = (int)(b.x + b.w), ay = (int)b.y, by = (int)(b.y + b.h);
   const int was0 = c.x0, was1 = c.x1;
